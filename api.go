@@ -876,7 +876,11 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 			t.Notes = append(t.Notes, Note{ID: newID("note"), Author: "tool:stderr", Kind: "observation", Body: truncate(stderr, 4000), At: now()})
 		}
 		if code == 0 && strings.TrimSpace(stdout) != "" && call.Status == "done" {
-			count := ingestOutput(st, t, call.Tool, stdout, call.Params, st.Engagement.Exclusions)
+			scope := t.Scope
+			if len(scope) == 0 {
+				scope = st.Engagement.Scope
+			}
+			count := ingestOutput(st, t, call.Tool, stdout, call.Params, st.Engagement.Exclusions, scope)
 			logLocked(st, "INFO", "tools", fmt.Sprintf("tool %s completed in %s; %d new assets", call.Tool, elapsed.Round(1e6), count))
 		} else {
 			logLocked(st, "ERROR", "tools", fmt.Sprintf("tool %s exited %d: %v", call.Tool, code, runErr))

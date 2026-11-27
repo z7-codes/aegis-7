@@ -95,6 +95,35 @@ func TestBuildArgsIdentifiedHTTPRequiresUsername(t *testing.T) {
 	}
 }
 
+func TestBuildArgsCustomHeaderSafety(t *testing.T) {
+	tool := &ToolDef{
+		Name: "http-get-identified-custom", Binary: "curl",
+		ArgsTemplate: []string{"-H", "{header}", "{url}"},
+	}
+	eng := Engagement{Username: "z7"}
+	args, err := buildArgs(tool, map[string]string{
+		"header": "Origin: https://example.test",
+		"url":    "https://www.reserveamerica.com/",
+	}, &Task{}, eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(args, " ") != "curl -H Origin: https://example.test https://www.reserveamerica.com/" {
+		t.Fatalf("unexpected args %q", args)
+	}
+	for _, bad := range []string{
+		"Host: evil.test",
+		"X-Test: @/etc/passwd",
+		"X-Test: value\r\nX-Evil: 1",
+		"not-a-header",
+	} {
+		if _, err := buildArgs(tool, map[string]string{"header": bad, "url": "https://www.reserveamerica.com/"},
+			&Task{}, eng); err == nil {
+			t.Errorf("unsafe header %q should be blocked", bad)
+		}
+	}
+}
+
 func TestAspiraPresetLoads(t *testing.T) {
 	b, err := programsFS.ReadFile("programs/aspira-vdp.json")
 	if err != nil {
@@ -216,7 +245,7 @@ func TestIngestOutputAssets(t *testing.T) {
 	task := &Task{ID: "task_test"}
 	nmap := "Nmap scan report for lab.example.test\n80/tcp open http\n" +
 		"Nmap scan report for 10.0.0.5\n443/tcp open https\n"
-	ingestOutput(st, task, "nmap-lab", nmap, map[string]string{"host": "lab.example.test"}, nil)
+	ingestOutput(st, task, "nmap-lab", nmap, map[string]string{"host": "lab.example.test"}, nil, []string{"lab.example.test"})
 	for _, want := range []struct{ kind, value string }{
 		{"domain", "lab.example.test"},
 		{"ip", "10.0.0.5"},
@@ -229,7 +258,7 @@ func TestIngestOutputAssets(t *testing.T) {
 	}
 
 	crt := `[{"common_name":"api.example.test","name_value":"www.example.test\n*.cdn.example.test"}]`
-	ingestOutput(st, task, "curl-crtsh", crt, map[string]string{"domain": "example.test"}, nil)
+	ingestOutput(st, task, "curl-crtsh", crt, map[string]string{"domain": "example.test"}, nil, []string{"example.test"})
 	for _, name := range []string{"api.example.test", "www.example.test", "cdn.example.test"} {
 		if !hasAsset(st, "domain", name) {
 			t.Errorf("missing crt.sh domain %s", name)
@@ -243,9 +272,26 @@ func TestIngestOutputAssets(t *testing.T) {
 func TestIngestLocalToolDoesNotCreateAsset(t *testing.T) {
 	st := &State{}
 	task := &Task{ID: "task_test", Target: "lab.example.test"}
-	ingestOutput(st, task, "whoami", "z7\n", nil, nil)
+	ingestOutput(st, task, "whoami", "z7\n", nil, nil, nil)
 	if len(st.Assets) != 0 {
 		t.Fatalf("local tools must not create assets, got %v", st.Assets)
+	}
+}
+
+func TestIngestWebOutputOnlyAddsInScopeBodyURLs(t *testing.T) {
+	st := &State{}
+	task := &Task{ID: "task_test"}
+	out := "HTTP/2 400 \r\ndate: Fri, 27 Nov 2026 19:04:55 GMT\r\n" +
+		"access-control-allow-origin: https://evil.example\r\n\r\n" +
+		`{"message":"Please provide an API Key","docs":"https://www.reserveamerica.com/help"}`
+	ingestOutput(st, task, "http-get-identified", out,
+		map[string]string{"url": "https://data.api.reserveamerica.com/"}, nil,
+		[]string{"*.reserveamerica.com"})
+	if hasAsset(st, "site", "https://evil.example") {
+		t.Fatal("reflected Origin header must not become an asset")
+	}
+	if !hasAsset(st, "site", "https://www.reserveamerica.com/help") {
+		t.Fatal("in-scope URL from response body should be ingested")
 	}
 }
 
@@ -254,7 +300,7 @@ func TestIngestSkipsExcludedAssets(t *testing.T) {
 	task := &Task{ID: "task_test"}
 	crt := `[{"common_name":"www.nonprod.dataloader.reserveamerica.com","name_value":"api.reserveamerica.com"}]`
 	ingestOutput(st, task, "curl-crtsh", crt, map[string]string{"domain": "reserveamerica.com"},
-		[]string{"*nonprod*.reserveamerica.com"})
+		[]string{"*nonprod*.reserveamerica.com"}, []string{"*.reserveamerica.com"})
 	if hasAsset(st, "domain", "www.nonprod.dataloader.reserveamerica.com") {
 		t.Fatal("excluded nonprod host must not become an asset")
 	}
@@ -276,7 +322,8 @@ func TestIngestDigLinksIPAndCNAME(t *testing.T) {
 	st := &State{}
 	task := &Task{ID: "task_test"}
 	out := "a1us.aspiraconnect.com.\n75.2.13.209\n99.83.156.100\n"
-	ingestOutput(st, task, "dig", out, map[string]string{"domain": "psapi-rest.reserveamerica.com"}, nil)
+	ingestOutput(st, task, "dig", out, map[string]string{"domain": "psapi-rest.reserveamerica.com"}, nil,
+		[]string{"*.reserveamerica.com"})
 
 	for _, name := range []string{"psapi-rest.reserveamerica.com", "a1us.aspiraconnect.com"} {
 		if !hasAsset(st, "domain", name) {

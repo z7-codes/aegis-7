@@ -41,6 +41,30 @@ func detectTools(tools []*ToolDef) (found int) {
 }
 
 var placeholderRe = regexp.MustCompile(`\{([a-z_]+)\}`)
+var headerNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+
+// validateHeader keeps custom curl headers safe: no CRLF injection, no curl
+// file-expansion, and no host/proxy override that could redirect the request.
+func validateHeader(v string) error {
+	if strings.ContainsAny(v, "\r\n\x00") {
+		return errors.New("header contains control characters")
+	}
+	name, value, ok := strings.Cut(v, ":")
+	if !ok {
+		return errors.New("header must contain ':'")
+	}
+	name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+	if !headerNameRe.MatchString(name) {
+		return fmt.Errorf("invalid header name %q", name)
+	}
+	if strings.EqualFold(name, "Host") || strings.EqualFold(name, "Proxy-Authorization") {
+		return fmt.Errorf("header %s is not allowed", name)
+	}
+	if strings.HasPrefix(value, "@") {
+		return errors.New("curl file expansion in header value is not allowed")
+	}
+	return nil
+}
 
 func buildArgs(t *ToolDef, params map[string]string, _ *Task, eng Engagement) ([]string, error) {
 	bin := t.Binary
@@ -59,6 +83,11 @@ func buildArgs(t *ToolDef, params map[string]string, _ *Task, eng Engagement) ([
 				v = strings.TrimSpace(eng.Username)
 			case "program":
 				v = eng.Program
+			case "header":
+				v = params[key]
+				if err := validateHeader(v); err != nil {
+					return nil, fmt.Errorf("unsafe header for tool %s: %v", t.Name, err)
+				}
 			default:
 				v = params[key]
 			}
@@ -309,7 +338,7 @@ func addAssetLocked(st *State, a *Asset) bool {
 
 var assetDiscoveryNames = []string{
 	"subfinder", "dnsx", "dig", "curl-crtsh", "nmap", "httpx", "ffuf", "feroxbuster",
-	"nuclei", "http-get-identified",
+	"nuclei", "http-get-identified", "http-get-identified-custom",
 }
 
 func isAssetDiscoveryTool(tool string) bool {
@@ -323,7 +352,7 @@ func isAssetDiscoveryTool(tool string) bool {
 }
 
 // ingestOutput turns CLI output into linked graph assets plus research notes.
-func ingestOutput(st *State, task *Task, tool, output string, params map[string]string, exclusions []string) int {
+func ingestOutput(st *State, task *Task, tool, output string, params map[string]string, exclusions, scope []string) int {
 	if !isAssetDiscoveryTool(tool) {
 		summary := strings.TrimSpace(output)
 		if summary == "" {
@@ -341,6 +370,20 @@ func ingestOutput(st *State, task *Task, tool, output string, params map[string]
 	lastHost := ""
 	src := "tool:" + tool
 	low := strings.ToLower(tool)
+	httpTool := strings.HasPrefix(low, "http-get-identified") || low == "curl" || low == "httpx"
+
+	// URL-looking values in HTTP response headers (for example a reflected
+	// Origin) are data, not discovered assets. Only scan bodies for web tools.
+	urlText := output
+	if httpTool {
+		if i := strings.Index(output, "\r\n\r\n"); i >= 0 {
+			urlText = output[i+4:]
+		} else if i := strings.Index(output, "\n\n"); i >= 0 {
+			urlText = output[i+2:]
+		} else {
+			urlText = ""
+		}
+	}
 
 	// Every discovered item is linked back to the queried root so the graph
 	// shows "domain -> resolved IP / CNAME / CT name" instead of isolated dots.
@@ -368,6 +411,16 @@ func ingestOutput(st *State, task *Task, tool, output string, params map[string]
 			return false
 		}
 		return addAssetLocked(st, a)
+	}
+	// Site/endpoint assets must stay inside the authorized scope. otherwise a
+	// third-party URL in a response body would silently enter the graph.
+	addSite := func(a *Asset) bool {
+		h := hostFromValue(a.Value)
+		if h != "" && !hostInScope(h, scope, exclusions) {
+			skipped++
+			return false
+		}
+		return add(a)
 	}
 	if root != "" {
 		kind := "domain"
@@ -417,8 +470,8 @@ func ingestOutput(st *State, task *Task, tool, output string, params map[string]
 				}
 			}
 		}
-		if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
-			if add(&Asset{Type: "site", Value: line, Source: src, TaskID: task.ID, Links: linkRoot(hostFromValue(line))}) {
+		if !httpTool && (strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://")) {
+			if addSite(&Asset{Type: "site", Value: line, Source: src, TaskID: task.ID, Links: linkRoot(hostFromValue(line))}) {
 				added++
 			}
 		}
@@ -453,9 +506,9 @@ func ingestOutput(st *State, task *Task, tool, output string, params map[string]
 
 	// Generic URL extraction for any tool that prints URLs.
 	if added == 0 {
-		for _, u := range urlLineRe.FindAllString(output, 100) {
+		for _, u := range urlLineRe.FindAllString(urlText, 100) {
 			u = strings.TrimRight(u, "),]")
-			if add(&Asset{Type: "site", Value: u, Source: src, TaskID: task.ID, Links: linkRoot(hostFromValue(u))}) {
+			if addSite(&Asset{Type: "site", Value: u, Source: src, TaskID: task.ID, Links: linkRoot(hostFromValue(u))}) {
 				added++
 			}
 		}
