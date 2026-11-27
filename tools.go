@@ -348,7 +348,7 @@ var assetDiscoveryNames = []string{
 	"subfinder", "dnsx", "dig", "curl-crtsh", "nmap", "httpx", "ffuf", "feroxbuster",
 	"nuclei", "http-get-identified", "http-get-identified-custom", "http-get-identified-custom2",
 	"http-get-session", "http-get-session-header", "http-get-bearer",
-	"http-post-form-session", "http-post-json-session",
+	"http-post-form-session", "http-post-json-session", "browser-dom",
 }
 
 func isAssetDiscoveryTool(tool string) bool {

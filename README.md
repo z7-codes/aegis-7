@@ -182,6 +182,12 @@ preflight with three validated headers (`Origin`, `Access-Control-Request-Method
 overrides and proxy auth overrides are blocked. Every request is throttled to the
 configured budget, and the execution-time safety re-check applies exclusions again.
 
+For JavaScript-heavy applications, `browser-dom` renders an in-scope URL with headless
+Chromium and stores the resulting DOM. It is still a read-only, scope-checked tool — not an
+autonomous scanner. It is useful for seeing whether a SPA actually boots and which routes
+it mounts, but it cannot invent an API when the origin returns its error document for every
+script request. That was the case for the bpost e-tracker production asset.
+
 ### Authenticated testing and the credential vault
 
 Credentials are **not** stored in `state.json`. They live in a sibling file with mode

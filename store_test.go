@@ -344,6 +344,29 @@ func TestBpostPresetLoads(t *testing.T) {
 	}
 }
 
+func TestBrowserDomToolRegistered(t *testing.T) {
+	var found bool
+	for _, tool := range defaultTools() {
+		if tool.Name != "browser-dom" {
+			continue
+		}
+		found = true
+		if tool.Binary != "chromium" || !tool.Enabled {
+			t.Fatalf("browser-dom must be an enabled chromium tool: %+v", tool)
+		}
+		joined := strings.Join(tool.ArgsTemplate, " ")
+		if !strings.Contains(joined, "--headless") || !strings.Contains(joined, "{url}") {
+			t.Fatalf("browser-dom template must render a URL headlessly: %s", joined)
+		}
+		if strings.Contains(joined, "{header") || strings.Contains(joined, "{body}") {
+			t.Fatal("browser-dom must not accept arbitrary headers or bodies")
+		}
+	}
+	if !found {
+		t.Fatal("browser-dom tool missing from tools.json")
+	}
+}
+
 func TestFingerprintDeterministic(t *testing.T) {
 	a := &Finding{Title: "Open redirect", Asset: "https://x.test/?r=", Steps: "1. GET ?r=https://e.test"}
 	b := &Finding{Title: "Open redirect", Asset: "https://x.test/?r=", Steps: "1. GET ?r=https://e.test"}
