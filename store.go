@@ -28,6 +28,18 @@ type Meta struct {
 	Schema    int    `json:"schema"`
 }
 
+// Engagement holds the rules of engagement for the active program. The
+// console refuses to build identified HTTP commands until Username is set.
+type Engagement struct {
+	Program    string            `json:"program"`
+	Username   string            `json:"username"`
+	MaxRPS     int               `json:"maxRps"`
+	Headers    map[string]string `json:"headers,omitempty"`
+	Scope      []string          `json:"scope,omitempty"`
+	Exclusions []string          `json:"exclusions,omitempty"`
+	Notes      string            `json:"notes,omitempty"`
+}
+
 type Session struct {
 	ID        string `json:"id"`
 	StartedAt string `json:"startedAt"`
@@ -198,6 +210,7 @@ type Fingerprint struct {
 
 type State struct {
 	Meta         Meta            `json:"meta"`
+	Engagement   Engagement      `json:"engagement"`
 	Tasks        []*Task         `json:"tasks"`
 	Findings     []*Finding      `json:"findings"`
 	Assets       []*Asset        `json:"assets"`
@@ -243,7 +256,8 @@ func NewStore(path string, brand Brand, tools []*ToolDef) (*Store, error) {
 		return nil, err
 	}
 	s.data = &State{
-		Meta: Meta{Brand: brand, StartedAt: now(), Schema: 1},
+		Meta:       Meta{Brand: brand, StartedAt: now(), Schema: 1},
+		Engagement: Engagement{MaxRPS: 10, Headers: map[string]string{}},
 		LLM: LLMConfig{
 			Provider: "opencode", BaseURL: "", Model: "opencode/free", Binary: "opencode",
 			Args: []string{"run"}, EnvKey: "", RequireApproval: true, UpdatedAt: now(),
@@ -258,6 +272,18 @@ func NewStore(path string, brand Brand, tools []*ToolDef) (*Store, error) {
 }
 
 func (s *Store) ensureDefaults(tools []*ToolDef) {
+	if s.data.Engagement.MaxRPS <= 0 {
+		s.data.Engagement.MaxRPS = 10
+	}
+	if s.data.Engagement.Headers == nil {
+		s.data.Engagement.Headers = map[string]string{}
+	}
+	if s.data.Engagement.Scope == nil {
+		s.data.Engagement.Scope = []string{}
+	}
+	if s.data.Engagement.Exclusions == nil {
+		s.data.Engagement.Exclusions = []string{}
+	}
 	if s.data.Tasks == nil {
 		s.data.Tasks = []*Task{}
 	}

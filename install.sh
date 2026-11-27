@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-AEGIS_VERSION="1.0.1"
+AEGIS_VERSION="1.1.0"
 INSTALL_DIR="${HOME}/.local/bin"
 
 usage() {

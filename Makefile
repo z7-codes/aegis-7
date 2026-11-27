@@ -1,7 +1,7 @@
 .PHONY: build run test docker-up cross clean fmt
 
 BINARY := aegis-7
-VERSION := 1.0.1
+VERSION := 1.1.0
 
 build:
 	go build -trimpath -ldflags "-s -w -X main.version=$(VERSION)" -o $(BINARY) .

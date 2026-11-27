@@ -46,6 +46,7 @@ const VIEWS = {
   overview: ['Overview', 'Live operator situation report'],
   tasks: ['Tasks', 'Execution views · sessions · tool calls · notes · approvals'],
   approvals: ['Approvals', 'Human-in-the-loop decisions — nothing executes without you'],
+  engagement: ['Engagement', 'Program scope · exclusions · identification headers · request budget'],
   graph: ['Asset Graph', 'Domains · IPs · ports · sites · endpoints and their links'],
   traffic: ['Captured Traffic', 'Browser extension evidence, searchable'],
   findings: ['Findings', 'Human-validated reports with local fingerprint checks'],
@@ -91,6 +92,7 @@ function render() {
   if (view === 'overview') renderOverview();
   if (view === 'tasks') renderTasks();
   if (view === 'approvals') renderApprovals();
+  if (view === 'engagement') renderEngagement();
   if (view === 'graph') renderGraph('graphMain', false);
   if (view === 'traffic') renderTraffic();
   if (view === 'findings') renderFindings();
@@ -112,6 +114,7 @@ function tag(text, cls = '') { return `<span class="tag ${cls}">${esc(text)}</sp
 function renderOverview() {
   const tasks = S.tasks || [], findings = S.findings || [], assets = S.assets || [], traffic = S.traffic || [], logs = S.logs || [];
   const stats = [
+    ['Program', S.engagement?.program || 'not set', `${S.engagement?.maxRps || 10} req/s · ${S.engagement?.username || 'no username'}`, 'hl'],
     ['Active tasks', tasks.filter(t => ['planned','running','awaiting_approval','approved'].includes(t.status)).length, 'across all phases', 'hl'],
     ['Pending approvals', (S.approvals||[]).filter(a => a.status === 'pending').length, 'HITL queue', 'warn'],
     ['Findings', findings.length, `${findings.filter(f=>f.validatedBy==='human').length} human validated`, ''],
@@ -343,6 +346,26 @@ function renderApprovals() {
   $$('#approvalList [data-decide]').forEach(b => b.onclick = () => decide(b.dataset.decide, b.dataset.choice));
 }
 
+/* ---------------- ENGAGEMENT ---------------- */
+function renderEngagement() {
+  const e = S.engagement || {};
+  const set = (id, v) => { const el = $('#'+id); if (el && document.activeElement !== el) el.value = v ?? ''; };
+  set('engProgram', e.program);
+  set('engUsername', e.username);
+  set('engRps', e.maxRps || 10);
+  set('engScope', (e.scope || []).join('\n'));
+  set('engExclusions', (e.exclusions || []).join('\n'));
+  set('engNotes', e.notes);
+  $('#engRate').textContent = `${e.maxRps || 10} req/s`;
+  $('#engHint').textContent = e.username
+    ? `Identified requests will use ${e.username}.`
+    : 'Set a username before using identified HTTP tools.';
+  $('#engHeaders').innerHTML = Object.entries(e.headers || {}).map(([k, v]) => `<div class="row">
+    <div class="r1"><span class="title">${esc(k)}</span>${tag('required', 'warn')}</div>
+    <pre class="code" style="margin-top:6px">${esc(v)}</pre></div>`).join('') || '<div class="empty">No headers configured.</div>';
+}
+const lines = v => String(v || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+
 /* ---------------- TRAFFIC ---------------- */
 async function loadTraffic(q = '') {
   try {
@@ -544,6 +567,27 @@ $('#newTaskBtn').onclick = () => {
 };
 $('#newFindingBtn').onclick = () => findingModal(null);
 $('#newAgentBtn').onclick = () => agentModal(null);
+$('#engSave').onclick = async () => {
+  const body = {
+    program: $('#engProgram').value,
+    username: $('#engUsername').value,
+    maxRps: Number($('#engRps').value || 10),
+    scope: lines($('#engScope').value),
+    exclusions: lines($('#engExclusions').value),
+    headers: S.engagement?.headers || {},
+    notes: $('#engNotes').value,
+  };
+  try { await api('/api/engagement', 'PUT', body); toast('Rules of engagement saved'); load(); } catch(e) { toast(e.message, true); }
+};
+$('#engApplyPreset').onclick = async () => {
+  const name = $('#engPreset').value;
+  if (!name) { toast('Choose a preset first', true); return; }
+  try {
+    const r = await api('/api/engagement/preset/' + encodeURIComponent(name), 'POST', {username: $('#engUsername').value});
+    toast('Applied: ' + r.engagement.program);
+    load();
+  } catch(e) { toast(e.message, true); }
+};
 $('#syncBtn').onclick = () => {
   modal('Sync assets from external source', `<p class="hint">Paste JSON with domains, ips, ports, sites and endpoints. See <code>examples/assets.json</code> in the repo.</p>
     <textarea id="syncJSON" style="min-height:260px;font-family:var(--mono);font-size:11px">{

@@ -135,6 +135,33 @@ prompt text is copied.
 
 ---
 
+## Rules of engagement / VDP presets
+
+Open **Engagement** in the console to set the program name, your Intigriti username,
+request budget, scope rules, exclusions and required headers. Rules support exact hosts,
+`*.suffix`, simple wildcards, CIDRs and URLs. **Exclusions always win**, even when a broad
+scope wildcard would otherwise allow the host.
+
+A bundled preset is available:
+
+```bash
+curl -X POST http://127.0.0.1:8787/api/engagement/preset/aspira-vdp \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"your-intigriti-handle"}'
+```
+
+This loads the Aspira VDP scope, the `uat*`/`orms`/staff-host exclusions, the required
+`User-Agent: Intigriti-{username}` and `X-Intigriti-Username: {username}` headers, a
+10 req/s budget, and creates/updates the authorized task. You can also apply it from the
+Engagement view with one click.
+
+The `http-get-identified` tool expands `{username}` into those headers. It refuses to
+propose anything until an engagement username is set. Every request is throttled to the
+configured budget, and the execution-time safety re-check applies exclusions again.
+
+> Production VDPs stay production: use only accounts you created, never real payment
+> instruments, no bulk data, no DoS/brute force. One record is enough for a PoC.
+
 ## Network exposure
 
 AEGIS-7 has **no built-in authentication**. It is designed to bind to `127.0.0.1`

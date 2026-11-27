@@ -19,6 +19,9 @@ var staticFS embed.FS
 //go:embed brand.json
 var brandJSON []byte
 
+//go:embed programs
+var programsFS embed.FS
+
 // version is injected with -ldflags "-X main.version=x.y.z" by the Makefile.
 var version = "dev"
 

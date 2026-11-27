@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/url"
 	"os/exec"
+	"path"
 	"regexp"
 	"strings"
 	"time"
@@ -41,7 +42,7 @@ func detectTools(tools []*ToolDef) (found int) {
 
 var placeholderRe = regexp.MustCompile(`\{([a-z_]+)\}`)
 
-func buildArgs(t *ToolDef, params map[string]string, _ *Task) ([]string, error) {
+func buildArgs(t *ToolDef, params map[string]string, _ *Task, eng Engagement) ([]string, error) {
 	bin := t.Binary
 	if t.Path != "" {
 		bin = t.Path
@@ -52,8 +53,19 @@ func buildArgs(t *ToolDef, params map[string]string, _ *Task) ([]string, error) 
 		rendered := item
 		for _, m := range matches {
 			key := m[1]
-			v, ok := params[key]
-			if !ok || strings.TrimSpace(v) == "" {
+			var v string
+			switch key {
+			case "username":
+				v = strings.TrimSpace(eng.Username)
+			case "program":
+				v = eng.Program
+			default:
+				v = params[key]
+			}
+			if strings.TrimSpace(v) == "" {
+				if key == "username" {
+					return nil, fmt.Errorf("engagement username required for %s — set it in Engagement settings", t.Name)
+				}
 				return nil, fmt.Errorf("missing parameter {%s} for tool %s", key, t.Name)
 			}
 			rendered = strings.ReplaceAll(rendered, m[0], v)
@@ -87,38 +99,56 @@ func hostFromValue(v string) string {
 	return strings.ToLower(strings.Trim(v, "[]"))
 }
 
-func hostInScope(host string, scope []string) bool {
+// hostMatchesRule understands exact hosts, *.suffix, simple wildcards, URLs
+// and CIDR ranges. It is used for both allow and deny (exclusion) rules.
+func hostMatchesRule(host, rule string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	rule = strings.ToLower(strings.TrimSpace(rule))
+	rule = strings.TrimPrefix(rule, "*.")
+	if rule == "" || rule == "*" {
+		return true
+	}
+	if _, network, err := net.ParseCIDR(rule); err == nil {
+		if ip := net.ParseIP(host); ip != nil {
+			return network.Contains(ip)
+		}
+		return false
+	}
+	rule = hostFromValue(rule)
+	if rule == "" || rule == "*" {
+		return true
+	}
+	if host == rule || strings.HasSuffix(host, "."+rule) {
+		return true
+	}
+	if strings.Contains(rule, "*") {
+		ok, _ := path.Match(rule, host)
+		return ok
+	}
+	return false
+}
+
+func hostInScope(host string, scope, exclusions []string) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if host == "" {
 		return true
 	}
-	ip := net.ParseIP(host)
-	for _, raw := range scope {
-		s := strings.ToLower(strings.TrimSpace(raw))
-		s = strings.TrimPrefix(s, "*.")
-		if s == "" || s == "*" {
-			return true
+	// Deny rules always win, even when a broad wildcard would allow the host.
+	for _, rule := range exclusions {
+		if hostMatchesRule(host, rule) {
+			return false
 		}
-		// CIDR scope entries must actually allow addresses inside the range.
-		if _, network, err := net.ParseCIDR(s); err == nil {
-			if ip != nil && network.Contains(ip) {
-				return true
-			}
-			continue
-		}
-		s = hostFromValue(s)
-		if s == "" || s == "*" {
-			return true
-		}
-		if host == s || strings.HasSuffix(host, "."+s) {
+	}
+	for _, rule := range scope {
+		if hostMatchesRule(host, rule) {
 			return true
 		}
 	}
 	return false
 }
 
-// checkSafety enforces scope lock and the AEGIS-7 forbidden class list.
-func checkSafety(argv []string, params map[string]string, scope []string) error {
+// checkSafety enforces scope lock, program exclusions and the forbidden class list.
+func checkSafety(argv []string, params map[string]string, scope, exclusions []string) error {
 	joined := strings.ToLower(strings.Join(argv, " "))
 	for _, pattern := range forbiddenArgPatterns {
 		if strings.Contains(joined, pattern) {
@@ -128,7 +158,15 @@ func checkSafety(argv []string, params map[string]string, scope []string) error 
 	for _, key := range []string{"domain", "host", "url", "target"} {
 		if raw, ok := params[key]; ok {
 			h := hostFromValue(raw)
-			if h != "" && !hostInScope(h, scope) {
+			if h == "" {
+				continue
+			}
+			for _, rule := range exclusions {
+				if hostMatchesRule(h, rule) {
+					return fmt.Errorf("excluded by program rules: %s (matches %q)", h, rule)
+				}
+			}
+			if !hostInScope(h, scope, exclusions) {
 				return fmt.Errorf("out of scope: %s (allowed: %s)", h, strings.Join(scope, ", "))
 			}
 		}

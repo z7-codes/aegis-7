@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
 
 func TestHostInScope(t *testing.T) {
 	scope := []string{"example.test", "10.0.0.0/8"}
+	exclusions := []string{"uat*.example.test", "10.9.9.9"}
 	cases := []struct {
 		host string
 		want bool
@@ -17,9 +19,12 @@ func TestHostInScope(t *testing.T) {
 		{"10.1.2.3", true},  // allowed by the 10.0.0.0/8 CIDR entry
 		{"11.1.2.3", false}, // outside the CIDR
 		{"other.org", false},
+		{"uat.example.test", false},     // excluded despite matching *.example.test
+		{"uat.api.example.test", false}, // wildcard exclusion matches multiple labels
+		{"10.9.9.9", false},             // excluded IP inside allowed CIDR
 	}
 	for _, c := range cases {
-		if got := hostInScope(c.host, scope); got != c.want {
+		if got := hostInScope(c.host, scope, exclusions); got != c.want {
 			t.Errorf("hostInScope(%q) = %v, want %v", c.host, got, c.want)
 		}
 	}
@@ -27,26 +32,36 @@ func TestHostInScope(t *testing.T) {
 
 func TestCheckSafetyBlocksIMDSAndOutOfScope(t *testing.T) {
 	params := map[string]string{"domain": "169.254.169.254"}
-	err := checkSafety([]string{"subfinder", "-d", "169.254.169.254"}, params, []string{"example.test"})
+	err := checkSafety([]string{"subfinder", "-d", "169.254.169.254"}, params, []string{"example.test"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "safety policy") {
 		t.Fatalf("IMDS should be blocked, got %v", err)
 	}
 	params = map[string]string{"domain": "evil.example.org"}
-	err = checkSafety([]string{"subfinder", "-d", "evil.example.org"}, params, []string{"example.test"})
+	err = checkSafety([]string{"subfinder", "-d", "evil.example.org"}, params, []string{"example.test"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "out of scope") {
 		t.Fatalf("out-of-scope host should be blocked, got %v", err)
 	}
 }
 
 func TestCheckSafetyRequiresScope(t *testing.T) {
-	if err := checkSafety([]string{"whoami"}, map[string]string{}, nil); err == nil {
+	if err := checkSafety([]string{"whoami"}, map[string]string{}, nil, nil); err == nil {
 		t.Fatal("empty scope must be rejected")
+	}
+}
+
+func TestCheckSafetyBlocksExcludedHost(t *testing.T) {
+	params := map[string]string{"url": "https://uat.reserveamerica.com/api"}
+	err := checkSafety([]string{"curl", "https://uat.reserveamerica.com/api"}, params,
+		[]string{"*.reserveamerica.com"}, []string{"uat*.reserveamerica.com"})
+	if err == nil || !strings.Contains(err.Error(), "excluded by program rules") {
+		t.Fatalf("excluded UAT host should be blocked, got %v", err)
 	}
 }
 
 func TestBuildArgs(t *testing.T) {
 	tool := &ToolDef{Name: "subfinder", Binary: "subfinder", ArgsTemplate: []string{"-d", "{domain}", "-silent"}}
-	args, err := buildArgs(tool, map[string]string{"domain": "example.test"}, &Task{})
+	eng := Engagement{}
+	args, err := buildArgs(tool, map[string]string{"domain": "example.test"}, &Task{}, eng)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,8 +69,65 @@ func TestBuildArgs(t *testing.T) {
 	if strings.Join(args, " ") != want {
 		t.Fatalf("got %q, want %q", strings.Join(args, " "), want)
 	}
-	if _, err := buildArgs(tool, map[string]string{}, &Task{}); err == nil {
+	if _, err := buildArgs(tool, map[string]string{}, &Task{}, eng); err == nil {
 		t.Fatal("missing placeholder must fail")
+	}
+}
+
+func TestBuildArgsIdentifiedHTTPRequiresUsername(t *testing.T) {
+	tool := &ToolDef{
+		Name: "http-get-identified", Binary: "curl",
+		ArgsTemplate: []string{"-A", "Intigriti-{username}", "-H", "X-Intigriti-Username: {username}", "{url}"},
+	}
+	params := map[string]string{"url": "https://www.reserveamerica.com/"}
+	if _, err := buildArgs(tool, params, &Task{}, Engagement{}); err == nil ||
+		!strings.Contains(err.Error(), "engagement username") {
+		t.Fatalf("missing username should be blocked, got %v", err)
+	}
+	args, err := buildArgs(tool, params, &Task{}, Engagement{Username: "z7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "Intigriti-z7") || !strings.Contains(joined, "X-Intigriti-Username: z7") {
+		t.Fatalf("required headers missing from %q", joined)
+	}
+}
+
+func TestAspiraPresetLoads(t *testing.T) {
+	b, err := programsFS.ReadFile("programs/aspira-vdp.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var eng Engagement
+	if err := json.Unmarshal(b, &eng); err != nil {
+		t.Fatal(err)
+	}
+	if eng.MaxRPS != 10 {
+		t.Fatalf("preset maxRps = %d, want 10", eng.MaxRPS)
+	}
+	if eng.Headers["User-Agent"] != "Intigriti-{username}" || eng.Headers["X-Intigriti-Username"] != "{username}" {
+		t.Fatalf("preset is missing required identification headers: %v", eng.Headers)
+	}
+	has := func(list []string, want string) bool {
+		for _, v := range list {
+			if v == want {
+				return true
+			}
+		}
+		return false
+	}
+	apiScope := false
+	for _, v := range eng.Scope {
+		if hostFromValue(v) == "psapi-rest.reserveamerica.com" {
+			apiScope = true
+		}
+	}
+	if !has(eng.Scope, "*.reserveamerica.com") || !apiScope {
+		t.Fatalf("preset scope is incomplete: %v", eng.Scope)
+	}
+	if !has(eng.Exclusions, "uat*.reserveamerica.com") || !has(eng.Exclusions, "orms.reserveamerica.com") {
+		t.Fatalf("preset exclusions are incomplete: %v", eng.Exclusions)
 	}
 }
 

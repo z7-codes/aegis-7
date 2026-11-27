@@ -9,15 +9,39 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 type Server struct {
 	store  *Store
 	static http.Handler
+	rate   *rateGate
+}
+
+// rateGate keeps outbound tool calls inside the program's request budget.
+// AEGIS-7 tool templates issue one request per call, so throttling calls is
+// equivalent to throttling requests for the identified HTTP tools.
+type rateGate struct {
+	mu   sync.Mutex
+	last time.Time
+}
+
+func (g *rateGate) wait(maxRPS int) {
+	if maxRPS <= 0 {
+		return
+	}
+	gap := time.Second / time.Duration(maxRPS)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if wait := gap - time.Since(g.last); wait > 0 {
+		time.Sleep(wait)
+	}
+	g.last = time.Now()
 }
 
 func newServer(s *Store, static http.Handler) http.Handler {
-	srv := &Server{store: s, static: static}
+	srv := &Server{store: s, static: static, rate: &rateGate{}}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -25,6 +49,9 @@ func newServer(s *Store, static http.Handler) http.Handler {
 	})
 	mux.HandleFunc("GET /api/state", srv.getState)
 	mux.HandleFunc("GET /api/brand", srv.getBrand)
+	mux.HandleFunc("GET /api/engagement", srv.getEngagement)
+	mux.HandleFunc("PUT /api/engagement", srv.putEngagement)
+	mux.HandleFunc("POST /api/engagement/preset/{name}", srv.applyPreset)
 
 	mux.HandleFunc("POST /api/tasks", srv.createTask)
 	mux.HandleFunc("PATCH /api/tasks/{id}", srv.patchTask)
@@ -127,6 +154,114 @@ func (s *Server) getBrand(w http.ResponseWriter, r *http.Request) {
 	s.store.mu.RLock()
 	defer s.store.mu.RUnlock()
 	writeJSON(w, http.StatusOK, s.store.data.Meta.Brand)
+}
+
+func (s *Server) getEngagement(w http.ResponseWriter, r *http.Request) {
+	s.store.mu.RLock()
+	defer s.store.mu.RUnlock()
+	writeJSON(w, http.StatusOK, s.store.data.Engagement)
+}
+
+func (s *Server) putEngagement(w http.ResponseWriter, r *http.Request) {
+	var in Engagement
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON: "+err.Error())
+		return
+	}
+	in.Program = strings.TrimSpace(in.Program)
+	in.Username = strings.TrimSpace(in.Username)
+	if in.MaxRPS <= 0 {
+		in.MaxRPS = 10
+	}
+	if in.Headers == nil {
+		in.Headers = map[string]string{}
+	}
+	err := s.store.Update(func(st *State) error {
+		if in.MaxRPS > 10 {
+			logLocked(st, "WARN", "engagement", fmt.Sprintf("maxRps=%d exceeds the common VDP cap of 10", in.MaxRPS))
+		}
+		st.Engagement = in
+		logLocked(st, "INFO", "engagement", fmt.Sprintf("engagement updated: %s (user %s, %d req/s)", in.Program, in.Username, in.MaxRPS))
+		return nil
+	})
+	if err != nil {
+		apiError(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, in)
+}
+
+// applyPreset loads a bundled rules-of-engagement preset and creates/updates
+// its task. The operator username is preserved across reloads.
+func (s *Server) applyPreset(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if name == "" || strings.ContainsAny(name, "/\\.") {
+		apiError(w, 404, "preset not found")
+		return
+	}
+	b, err := programsFS.ReadFile("programs/" + name + ".json")
+	if err != nil {
+		apiError(w, 404, "preset not found")
+		return
+	}
+	var eng Engagement
+	if err := json.Unmarshal(b, &eng); err != nil {
+		apiError(w, 500, "invalid preset: "+err.Error())
+		return
+	}
+	var in struct {
+		Username string `json:"username"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil && err != io.EOF {
+		apiError(w, 400, "invalid JSON")
+		return
+	}
+	in.Username = strings.TrimSpace(in.Username)
+	if eng.MaxRPS <= 0 {
+		eng.MaxRPS = 10
+	}
+	if eng.Headers == nil {
+		eng.Headers = map[string]string{}
+	}
+	var taskID string
+	err = s.store.Update(func(st *State) error {
+		if in.Username != "" {
+			eng.Username = in.Username
+		} else if st.Engagement.Username != "" {
+			eng.Username = st.Engagement.Username
+		}
+		st.Engagement = eng
+		var task *Task
+		for _, t := range st.Tasks {
+			if t.Title == eng.Program+" — authorized testing" {
+				task = t
+				break
+			}
+		}
+		if task == nil {
+			task = &Task{
+				ID: newID("task"), Title: eng.Program + " — authorized testing",
+				Target: eng.Program, Scope: append([]string{}, eng.Scope...),
+				Status: "planned", Phase: "discover", CreatedAt: now(), UpdatedAt: now(),
+				Sessions: []Session{}, ToolCalls: []ToolCall{}, Notes: []Note{}, Approvals: []*Approval{}, Findings: []string{},
+			}
+			st.Tasks = append(st.Tasks, task)
+		} else {
+			task.Scope = append([]string{}, eng.Scope...)
+			task.UpdatedAt = now()
+		}
+		if eng.Notes != "" && (len(task.Notes) == 0 || task.Notes[len(task.Notes)-1].Body != eng.Notes) {
+			task.Notes = append(task.Notes, Note{ID: newID("note"), Author: "aegis-7", Kind: "research", Body: eng.Notes, At: now()})
+		}
+		taskID = task.ID
+		logLocked(st, "INFO", "engagement", fmt.Sprintf("preset applied: %s (%d scope rules, %d exclusions)", eng.Program, len(eng.Scope), len(eng.Exclusions)))
+		return nil
+	})
+	if err != nil {
+		apiError(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"engagement": eng, "taskId": taskID})
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -559,11 +694,12 @@ func (s *Server) proposeTool(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("tool disabled: %s", in.Tool)
 		}
 		toolCopy = *def
-		a, err := buildArgs(def, in.Params, task)
+		eng := st.Engagement
+		a, err := buildArgs(def, in.Params, task, eng)
 		if err != nil {
 			return err
 		}
-		if err := checkSafety(a, in.Params, task.Scope); err != nil {
+		if err := checkSafety(a, in.Params, task.Scope, eng.Exclusions); err != nil {
 			return err
 		}
 		argv = a
@@ -623,6 +759,7 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 	var argv []string
 	var toolCopy ToolDef
 	var taskID string
+	var maxRPS int
 	err := s.store.Update(func(st *State) error {
 		a := findApproval(st, in.ApprovalID)
 		if a == nil {
@@ -662,16 +799,18 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 			return fmt.Errorf("tool disabled since proposal: %s", call.Tool)
 		}
 		toolCopy = *def
+		eng := st.Engagement
+		maxRPS = eng.MaxRPS
 		params := call.Params
 		if params == nil {
 			params = map[string]string{}
 		}
 		// Rebuild from the current registry and re-check scope at execution time.
-		fresh, err := buildArgs(def, params, t)
+		fresh, err := buildArgs(def, params, t, eng)
 		if err != nil {
 			return fmt.Errorf("proposal no longer valid: %w", err)
 		}
-		if err := checkSafety(fresh, params, t.Scope); err != nil {
+		if err := checkSafety(fresh, params, t.Scope, eng.Exclusions); err != nil {
 			return fmt.Errorf("safety re-check failed: %w", err)
 		}
 		argv = fresh
@@ -690,6 +829,7 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	s.rate.wait(maxRPS)
 	stdout, stderr, code, truncated, elapsed, runErr := runCommand(&toolCopy, argv)
 	output := stdout
 	if strings.TrimSpace(output) == "" {

@@ -15,5 +15,6 @@
   {"name":"trufflehog","binary":"trufflehog","category":"source","risk":"low","needsApproval":false,"timeoutSec":300,"argsTemplate":["filesystem","{path}","--only-verified"],"description":"Verified secret detection in source","enabled":true},
   {"name":"git","binary":"git","category":"source","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["status","--short"],"description":"Repository inspection","enabled":true},
   {"name":"whoami","binary":"whoami","category":"system","risk":"low","needsApproval":false,"timeoutSec":10,"argsTemplate":[],"description":"Local environment check","enabled":true},
-  {"name":"uname","binary":"uname","category":"system","risk":"low","needsApproval":false,"timeoutSec":10,"argsTemplate":["-a"],"description":"Local environment check","enabled":true}
+  {"name":"uname","binary":"uname","category":"system","risk":"low","needsApproval":false,"timeoutSec":10,"argsTemplate":["-a"],"description":"Local environment check","enabled":true},
+  {"name":"http-get-identified","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","--max-time","20","-A","Intigriti-{username}","-H","X-Intigriti-Username: {username}","{url}"],"description":"Read-only GET with required VDP identification headers","enabled":true}
 ]

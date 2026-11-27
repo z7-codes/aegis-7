@@ -1,10 +1,11 @@
 FROM golang:1.27-alpine AS build
-ARG VERSION=1.0.1
+ARG VERSION=1.1.0
 WORKDIR /src
 COPY go.mod ./
 COPY *.go ./
 COPY static ./static
 COPY brand.json tools.json ./
+COPY programs ./programs
 RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /aegis-7 .
 
 FROM alpine:3.22

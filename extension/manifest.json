@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AEGIS-7 Traffic Capture",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Capture authenticated-target requests and responses into your local AEGIS-7 operator console for analysis and finding linkage.",
   "permissions": ["storage", "activeTab"],
   "host_permissions": [
