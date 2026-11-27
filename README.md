@@ -155,6 +155,24 @@ This loads the Aspira VDP scope, the `uat*`/`orms`/staff-host exclusions, the re
 10 req/s budget, and creates/updates the authorized task. You can also apply it from the
 Engagement view with one click.
 
+Two presets are included for stricter programs:
+
+```bash
+curl -X POST http://127.0.0.1:8787/api/engagement/preset/flexport-vdp \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"your-hackerone-handle"}'
+
+curl -X POST http://127.0.0.1:8787/api/engagement/preset/bpost-etracker-vdp \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"bugsbymzie"}'
+```
+
+Both enable **hard mode**: the request budget is capped at 5 req/s and every proposal
+needs a rationale of at least 20 characters. Hard mode is meant for programs that
+prohibit unattended testing and require a human-reviewed, narrowly scoped request before
+each call. The bpost preset locks scope to the single production asset
+`https://etracker.bpost.cloud/pro`; exact host rules no longer authorize subdomains.
+
 The `http-get-identified` tool expands `{username}` into those headers. It refuses to
 propose anything until an engagement username is set. `http-get-identified-custom` and
 `http-get-identified-custom2` add one or two validated headers (`Origin`, `X-API-Key`,
@@ -163,6 +181,53 @@ preflight with three validated headers (`Origin`, `Access-Control-Request-Method
 `Access-Control-Request-Headers`). CRLF injection, curl `@file` expansion, `Host`
 overrides and proxy auth overrides are blocked. Every request is throttled to the
 configured budget, and the execution-time safety re-check applies exclusions again.
+
+### Authenticated testing and the credential vault
+
+Credentials are **not** stored in `state.json`. They live in a sibling file with mode
+`0600` (for `data/state.json`, the vault is `data/state.auth.json`) and are never returned
+by any API:
+
+```bash
+curl -X PUT http://127.0.0.1:8787/api/auth -H 'Content-Type: application/json' \
+  -d '{"values":{"bpost_user":"...","bpost_pass":"..."}}'
+curl -s http://127.0.0.1:8787/api/auth        # key names and lengths only
+curl -X DELETE http://127.0.0.1:8787/api/auth/bpost_user
+```
+
+Use `{auth:key}` placeholders in tool parameters. They stay visible as placeholders in
+approval cards, state and traffic evidence, and are expanded only into a throwaway argv
+at execution time. Cookie, Authorization, token, JWT and password-shaped values are
+redacted from command strings, results, notes, logs and captured traffic.
+
+A manual form login is available for programs that provide test credentials:
+
+```bash
+curl -X POST http://127.0.0.1:8787/api/auth/login -H 'Content-Type: application/json' \
+  -d '{"taskId":"<task>","url":"https://etracker.bpost.cloud/pro/...","userKey":"bpost_user","passKey":"bpost_pass","sessionKey":"bpost_session","userField":"<field>","passField":"<field>","csrfField":"<optional hidden field>","rationale":"Manual login with the authorized test account for in-scope authorization testing"}'
+```
+
+It performs one GET (optional) and one POST, stores resulting cookies under
+`bpost_session` and `bpost_session:<name>` in the vault, and returns only status, cookie
+names, csrf presence and a redacted preview. Then use `http-get-session`,
+`http-get-session-header`, `http-get-bearer`, `http-post-form-session` or
+`http-post-json-session` for narrowly scoped follow-up requests.
+
+For evidence review without sending new requests:
+
+```bash
+curl -s http://127.0.0.1:8787/api/traffic/analyze
+curl -s http://127.0.0.1:8787/api/traffic/compare \
+  -H 'Content-Type: application/json' \
+  -d '{"a":"<traffic-id-1>","b":"<traffic-id-2>"}'
+```
+
+`/api/traffic/analyze` reviews stored traffic for CORS reflection, debug/error leakage,
+possible token patterns and unauthenticated JSON responses. It is intentionally cautious:
+for example, reflected CORS is marked `informational` with an explicit note that many
+VDPs treat it as out of scope unless sensitive data or credentials are demonstrated.
+`/api/traffic/compare` diffs two captured responses for with/without-header tests. Neither
+endpoint sends an outbound request.
 
 > Production VDPs stay production: use only accounts you created, never real payment
 > instruments, no bulk data, no DoS/brute force. One record is enough for a PoC.

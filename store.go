@@ -31,13 +31,15 @@ type Meta struct {
 // Engagement holds the rules of engagement for the active program. The
 // console refuses to build identified HTTP commands until Username is set.
 type Engagement struct {
-	Program    string            `json:"program"`
-	Username   string            `json:"username"`
-	MaxRPS     int               `json:"maxRps"`
-	Headers    map[string]string `json:"headers,omitempty"`
-	Scope      []string          `json:"scope,omitempty"`
-	Exclusions []string          `json:"exclusions,omitempty"`
-	Notes      string            `json:"notes,omitempty"`
+	Program      string            `json:"program"`
+	Username     string            `json:"username"`
+	MaxRPS       int               `json:"maxRps"`
+	Headers      map[string]string `json:"headers,omitempty"`
+	Scope        []string          `json:"scope,omitempty"`
+	Exclusions   []string          `json:"exclusions,omitempty"`
+	Notes        string            `json:"notes,omitempty"`
+	HardMode     bool              `json:"hardMode,omitempty"`
+	MinRationale int               `json:"minRationale,omitempty"`
 }
 
 type Session struct {
@@ -360,6 +362,15 @@ func (s *Store) saveLocked() error {
 	return os.Rename(tmp, s.path)
 }
 
+// View gives read-only access to state without persisting or mutating it.
+// Analysts use this for evidence inspection so that review actions do not
+// create spurious log entries or state writes.
+func (s *Store) View(fn func(*State)) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	fn(s.data)
+}
+
 // Update serializes all state mutations and persists them atomically.
 func (s *Store) Update(fn func(*State) error) error {
 	s.mu.Lock()
@@ -380,7 +391,7 @@ func (s *Store) Log(level, component, message string) {
 func logLocked(st *State, level, component, message string) {
 	st.Logs = append(st.Logs, &LogEntry{
 		ID: newID("log"), Level: level, Component: component,
-		Message: truncate(message, 2000), At: now(),
+		Message: truncate(redactSecrets(message), 2000), At: now(),
 	})
 	if len(st.Logs) > 1000 {
 		st.Logs = st.Logs[len(st.Logs)-1000:]

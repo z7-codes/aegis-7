@@ -1,0 +1,13 @@
+{
+  "program": "bpost e-tracker VDP",
+  "username": "bugsbymzie",
+  "maxRps": 5,
+  "hardMode": true,
+  "minRationale": 20,
+  "headers": {},
+  "scope": [
+    "https://etracker.bpost.cloud/pro"
+  ],
+  "exclusions": [],
+  "notes": "Intigriti responsible disclosure program for the production e-tracker application. Authorized test account provided by the program, with linked bpack test account 999010. Focus on cross-sender access to parcel data. Production only: no destructive changes, bulk exports, rate-limit bypass, brute force, use of other accounts or real customer data. Hard mode: every request needs a human-reviewed rationale and stays within 5 req/s."
+}

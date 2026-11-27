@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +18,7 @@ type Server struct {
 	store  *Store
 	static http.Handler
 	rate   *rateGate
+	vault  *CredentialVault
 }
 
 // rateGate keeps outbound tool calls inside the program's request budget.
@@ -40,8 +42,8 @@ func (g *rateGate) wait(maxRPS int) {
 	g.last = time.Now()
 }
 
-func newServer(s *Store, static http.Handler) http.Handler {
-	srv := &Server{store: s, static: static, rate: &rateGate{}}
+func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handler {
+	srv := &Server{store: s, static: static, rate: &rateGate{}, vault: vault}
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
@@ -52,6 +54,11 @@ func newServer(s *Store, static http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/engagement", srv.getEngagement)
 	mux.HandleFunc("PUT /api/engagement", srv.putEngagement)
 	mux.HandleFunc("POST /api/engagement/preset/{name}", srv.applyPreset)
+
+	mux.HandleFunc("GET /api/auth", srv.listAuth)
+	mux.HandleFunc("PUT /api/auth", srv.putAuth)
+	mux.HandleFunc("DELETE /api/auth/{key}", srv.deleteAuth)
+	mux.HandleFunc("POST /api/auth/login", srv.authLogin)
 
 	mux.HandleFunc("POST /api/tasks", srv.createTask)
 	mux.HandleFunc("GET /api/tasks/{id}", srv.getTask)
@@ -75,6 +82,8 @@ func newServer(s *Store, static http.Handler) http.Handler {
 	mux.HandleFunc("POST /api/traffic", srv.addTraffic)
 	mux.HandleFunc("POST /api/traffic/{id}/link", srv.linkTraffic)
 	mux.HandleFunc("GET /api/traffic/search", srv.searchTraffic)
+	mux.HandleFunc("GET /api/traffic/analyze", srv.analyzeTraffic)
+	mux.HandleFunc("POST /api/traffic/compare", srv.compareTraffic)
 
 	mux.HandleFunc("POST /api/findings", srv.createFinding)
 	mux.HandleFunc("PATCH /api/findings/{id}", srv.patchFinding)
@@ -220,6 +229,14 @@ func (s *Server) applyPreset(w http.ResponseWriter, r *http.Request) {
 	in.Username = strings.TrimSpace(in.Username)
 	if eng.MaxRPS <= 0 {
 		eng.MaxRPS = 10
+	}
+	if eng.HardMode {
+		if eng.MaxRPS > 5 {
+			eng.MaxRPS = 5
+		}
+		if eng.MinRationale <= 0 {
+			eng.MinRationale = 20
+		}
 	}
 	if eng.Headers == nil {
 		eng.Headers = map[string]string{}
@@ -405,7 +422,7 @@ func (s *Server) addNote(w http.ResponseWriter, r *http.Request) {
 	if in.Author == "" {
 		in.Author = "operator"
 	}
-	note := Note{ID: newID("note"), Author: in.Author, Kind: in.Kind, Body: in.Body, At: now()}
+	note := Note{ID: newID("note"), Author: in.Author, Kind: in.Kind, Body: redactSecrets(in.Body), At: now()}
 	err := s.store.Update(func(st *State) error {
 		t := findTask(st, id)
 		if t == nil {
@@ -437,8 +454,8 @@ func (s *Server) addToolCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	call := ToolCall{
-		ID: newID("call"), Tool: in.Tool, Command: in.Command, Rationale: in.Rationale,
-		Result: in.Result, Risk: in.Risk, ExitCode: in.ExitCode, Status: "logged", At: now(),
+		ID: newID("call"), Tool: in.Tool, Command: redactSecrets(in.Command), Rationale: redactSecrets(in.Rationale),
+		Result: redactSecrets(in.Result), Risk: in.Risk, ExitCode: in.ExitCode, Status: "logged", At: now(),
 	}
 	err := s.store.Update(func(st *State) error {
 		t := findTask(st, id)
@@ -528,8 +545,8 @@ func (s *Server) createApproval(w http.ResponseWriter, r *http.Request) {
 		in.Title = "Human approval required"
 	}
 	approval := &Approval{
-		ID: newID("apr"), TaskID: id, Title: in.Title, Action: in.Action,
-		Risk: in.Risk, Rationale: in.Rationale, RequestedBy: in.RequestedBy,
+		ID: newID("apr"), TaskID: id, Title: redactSecrets(in.Title), Action: redactSecrets(in.Action),
+		Risk: in.Risk, Rationale: redactSecrets(in.Rationale), RequestedBy: in.RequestedBy,
 		Status: "pending", RequestedAt: now(),
 	}
 	err := s.store.Update(func(st *State) error {
@@ -708,6 +725,15 @@ func (s *Server) proposeTool(w http.ResponseWriter, r *http.Request) {
 		}
 		toolCopy = *def
 		eng := st.Engagement
+		if eng.HardMode {
+			min := eng.MinRationale
+			if min <= 0 {
+				min = 20
+			}
+			if len(strings.TrimSpace(in.Rationale)) < min {
+				return fmt.Errorf("hard mode requires a rationale of at least %d characters", min)
+			}
+		}
 		a, err := buildArgs(def, in.Params, task, eng)
 		if err != nil {
 			return err
@@ -723,16 +749,21 @@ func (s *Server) proposeTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Persist only the redacted/placeholder form. Vault placeholders are
+	// expanded into a throwaway argv at execution time in runTool.
+	argv = redactSecretsAll(argv)
+	safeParams := redactSecretsMap(in.Params)
+	safeRationale := redactSecrets(in.Rationale)
 	call := ToolCall{
 		ID: newID("call"), Tool: in.Tool, Command: strings.Join(argv, " "), Args: argv,
-		Params: in.Params, Rationale: in.Rationale, Risk: toolCopy.Risk,
+		Params: safeParams, Rationale: safeRationale, Risk: toolCopy.Risk,
 		Status: "proposed", At: now(),
 	}
 	approval := &Approval{
 		ID: newID("apr"), TaskID: in.TaskID,
 		Title:  "Execute " + in.Tool,
 		Action: strings.Join(argv, " "),
-		Risk:   toolCopy.Risk, Rationale: in.Rationale,
+		Risk:   toolCopy.Risk, Rationale: safeRationale,
 		RequestedBy: "aegis-7", Status: "pending", RequestedAt: now(),
 	}
 	call.ApprovalID = approval.ID
@@ -826,15 +857,19 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		if err := checkSafety(fresh, params, t.Scope, eng.Exclusions); err != nil {
 			return fmt.Errorf("safety re-check failed: %w", err)
 		}
-		argv = fresh
-		call.Args = append([]string{}, fresh...)
-		call.Command = strings.Join(fresh, " ")
-		call.Params = params
+		argv, err = expandAuth(fresh, s.vault)
+		if err != nil {
+			return err
+		}
+		// Keep the vault-placeholder form in state; never persist expanded secrets.
+		call.Args = append([]string{}, redactSecretsAll(fresh)...)
+		call.Command = strings.Join(call.Args, " ")
+		call.Params = redactSecretsMap(params)
 		taskID = t.ID
 		call.Status = "running"
 		t.Status = "running"
 		t.UpdatedAt = now()
-		logLocked(st, "INFO", "tools", fmt.Sprintf("executing approved command: %s", strings.Join(argv, " ")))
+		logLocked(st, "INFO", "tools", fmt.Sprintf("executing approved tool: %s", call.Tool))
 		return nil
 	})
 	if err != nil {
@@ -844,6 +879,10 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 
 	s.rate.wait(maxRPS)
 	stdout, stderr, code, truncated, elapsed, runErr := runCommand(&toolCopy, argv)
+	// Raw output can contain Set-Cookie, tokens or the submitted password.
+	// Redact before any of it reaches state, notes, evidence or the API response.
+	stdout = redactSecrets(stdout)
+	stderr = redactSecrets(stderr)
 	output := stdout
 	if strings.TrimSpace(output) == "" {
 		output = stderr
@@ -1039,8 +1078,11 @@ func (s *Server) addTraffic(w http.ResponseWriter, r *http.Request) {
 	if in.Source == "" {
 		in.Source = "extension"
 	}
-	in.RequestBody = truncate(in.RequestBody, 256*1024)
-	in.ResponseBody = truncate(in.ResponseBody, 256*1024)
+	in.URL = redactSecrets(in.URL)
+	in.RequestHeaders = redactSecretsMap(in.RequestHeaders)
+	in.ResponseHeaders = redactSecretsMap(in.ResponseHeaders)
+	in.RequestBody = truncate(redactSecrets(in.RequestBody), 256*1024)
+	in.ResponseBody = truncate(redactSecrets(in.ResponseBody), 256*1024)
 
 	err := s.store.Update(func(st *State) error {
 		st.Traffic = append(st.Traffic, &in)
@@ -1147,13 +1189,170 @@ func (s *Server) searchTraffic(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, out)
 }
 
+func headerCI(headers map[string]string, name string) string {
+	want := strings.ToLower(name)
+	for k, v := range headers {
+		if strings.ToLower(k) == want {
+			return v
+		}
+	}
+	return ""
+}
+
+var debugBodyRe = regexp.MustCompile(`(?i)(traceback|stack\s*trace|sql\s+syntax|java\.lang\.|/var/www|debug\s*mode)`)
+var tokenBodyRe = regexp.MustCompile(`(?i)(eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}|(?:api[_-]?key|token|secret)["'\s:=]+[A-Za-z0-9_\-]{16,})`)
+
+type trafficObservation struct {
+	ID        string `json:"id"`
+	Kind      string `json:"kind"`
+	Severity  string `json:"severity"`
+	TrafficID string `json:"trafficId"`
+	URL       string `json:"url"`
+	Detail    string `json:"detail"`
+}
+
+// analyzeTraffic reviews already-captured evidence. It never sends requests,
+// so it is safe to use on hard programs where every outbound call needs a
+// human-reviewed rationale.
+func (s *Server) analyzeTraffic(w http.ResponseWriter, r *http.Request) {
+	taskID := r.URL.Query().Get("taskId")
+	observations := []trafficObservation{}
+	reviewed := 0
+
+	s.store.View(func(st *State) {
+		for _, e := range st.Traffic {
+			if taskID != "" && e.TaskID != taskID {
+				continue
+			}
+			reviewed++
+			origin := headerCI(e.RequestHeaders, "Origin")
+			acao := headerCI(e.ResponseHeaders, "Access-Control-Allow-Origin")
+			credentials := headerCI(e.ResponseHeaders, "Access-Control-Allow-Credentials")
+
+			if origin != "" && acao == origin {
+				severity := "informational"
+				detail := "Origin reflected in Access-Control-Allow-Origin. On many VDPs this is explicitly out of scope for non-sensitive endpoints; report only with demonstrated sensitive data or credentialed access."
+				if strings.EqualFold(credentials, "true") {
+					severity = "medium"
+					detail = "Origin reflected together with Access-Control-Allow-Credentials: true. This may permit credentialed cross-origin reads and warrants manual validation."
+				}
+				observations = append(observations, trafficObservation{
+					ID: newID("obs"), Kind: "cors-origin-reflection", Severity: severity,
+					TrafficID: e.ID, URL: e.URL, Detail: detail,
+				})
+			} else if origin == "" && acao == "*" {
+				observations = append(observations, trafficObservation{
+					ID: newID("obs"), Kind: "cors-wildcard", Severity: "informational",
+					TrafficID: e.ID, URL: e.URL,
+					Detail: "Wildcard CORS header with no Origin in the request. Usually informational unless paired with credentials.",
+				})
+			}
+
+			if debugBodyRe.MatchString(e.ResponseBody) {
+				observations = append(observations, trafficObservation{
+					ID: newID("obs"), Kind: "error-message-disclosure", Severity: "low",
+					TrafficID: e.ID, URL: e.URL,
+					Detail: "Response body contains debug, stack trace, SQL or path markers. Confirm whether sensitive implementation details are exposed.",
+				})
+			}
+
+			if tokenBodyRe.MatchString(e.ResponseBody) {
+				observations = append(observations, trafficObservation{
+					ID: newID("obs"), Kind: "possible-token-exposure", Severity: "review",
+					TrafficID: e.ID, URL: e.URL,
+					Detail: "Response body matches a JWT or key/token pattern (value not stored in this observation). Validate manually before treating it as a finding.",
+				})
+			}
+
+			contentType := strings.ToLower(headerCI(e.ResponseHeaders, "Content-Type"))
+			if e.Status == 200 && strings.Contains(contentType, "json") && len(e.ResponseBody) > 200 &&
+				headerCI(e.RequestHeaders, "Authorization") == "" && headerCI(e.RequestHeaders, "X-Api-Key") == "" {
+				observations = append(observations, trafficObservation{
+					ID: newID("obs"), Kind: "unauthenticated-json-response", Severity: "review",
+					TrafficID: e.ID, URL: e.URL,
+					Detail: "Unauthenticated request returned a substantial JSON body. Review manually for sensitive fields before deciding scope.",
+				})
+			}
+		}
+	})
+
+	writeJSON(w, 200, map[string]any{
+		"trafficReviewed": reviewed,
+		"observations":    observations,
+		"note":            "Passive evidence review only; no requests were sent by this endpoint.",
+	})
+}
+
+// compareTraffic highlights header and body differences between two captured
+// responses, which is useful for with/without-header tests on hard programs.
+func (s *Server) compareTraffic(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		A string `json:"a"`
+		B string `json:"b"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON")
+		return
+	}
+	var a, b *TrafficEntry
+	s.store.View(func(st *State) {
+		for _, e := range st.Traffic {
+			if e.ID == in.A {
+				a = e
+			}
+			if e.ID == in.B {
+				b = e
+			}
+		}
+	})
+	if a == nil || b == nil {
+		apiError(w, 404, "traffic entry not found")
+		return
+	}
+
+	added, removed, changed := map[string]string{}, map[string]string{}, map[string]string{}
+	keys := map[string]bool{}
+	for k := range a.ResponseHeaders {
+		keys[strings.ToLower(k)] = true
+	}
+	for k := range b.ResponseHeaders {
+		keys[strings.ToLower(k)] = true
+	}
+	for k := range keys {
+		va, vb := headerCI(a.ResponseHeaders, k), headerCI(b.ResponseHeaders, k)
+		if va == vb {
+			continue
+		}
+		switch {
+		case va == "":
+			added[k] = vb
+		case vb == "":
+			removed[k] = va
+		default:
+			changed[k] = va + " => " + vb
+		}
+	}
+
+	writeJSON(w, 200, map[string]any{
+		"a": a.ID, "b": b.ID,
+		"statusA": a.Status, "statusB": b.Status,
+		"headersAdded": added, "headersRemoved": removed, "headersChanged": changed,
+		"bodyChanged": a.ResponseBody != b.ResponseBody,
+		"bodyA":       truncate(a.ResponseBody, 1200),
+		"bodyB":       truncate(b.ResponseBody, 1200),
+	})
+}
+
 func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 	var f Finding
 	if err := readJSON(r, &f); err != nil {
 		apiError(w, 400, "invalid JSON")
 		return
 	}
-	f.Title, f.Asset = strings.TrimSpace(f.Title), strings.TrimSpace(f.Asset)
+	f.Title, f.Asset = redactSecrets(strings.TrimSpace(f.Title)), redactSecrets(strings.TrimSpace(f.Asset))
+	f.Summary, f.Steps, f.PoC = redactSecrets(f.Summary), redactSecrets(f.Steps), redactSecrets(f.PoC)
+	f.Impact, f.Remediation = redactSecrets(f.Impact), redactSecrets(f.Remediation)
+	f.ScopeCompliance, f.Originality = redactSecrets(f.ScopeCompliance), redactSecrets(f.Originality)
 	if f.Title == "" || f.Asset == "" {
 		apiError(w, 400, "title and asset are required")
 		return
@@ -1210,7 +1409,7 @@ func (s *Server) patchFinding(w http.ResponseWriter, r *http.Request) {
 		}
 		assign := func(dst *string, src string) {
 			if strings.TrimSpace(src) != "" {
-				*dst = src
+				*dst = redactSecrets(src)
 			}
 		}
 		assign(&f.Title, in.Title)

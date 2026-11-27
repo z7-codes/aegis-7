@@ -1,0 +1,21 @@
+{
+  "program": "Flexport VDP",
+  "username": "",
+  "maxRps": 5,
+  "hardMode": true,
+  "minRationale": 20,
+  "headers": {},
+  "scope": [
+    "*.flexport.com",
+    "*.transmissionapp.com",
+    "*.deliverr.com",
+    "*.convoy.com"
+  ],
+  "exclusions": [
+    "developers.flexport.com",
+    "*.developers.flexport.com",
+    "forum*.flexport.com",
+    "forums*.flexport.com"
+  ],
+  "notes": "HackerOne Flexport VDP. Unauthenticated functionality only: do not create accounts, use authenticated sessions, or access another person's data. Human researcher must remain present and review every proposal; no unattended or autonomous testing, no broad fuzzing or high-volume scanning. AI/tools may assist with analysis and narrowly scoped requests. Stop immediately on throttling, elevated errors or unexpected sensitive data. Reports must be personally reviewed and reproducible; speculative scanner output is out of scope."
+}

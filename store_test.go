@@ -7,7 +7,7 @@ import (
 )
 
 func TestHostInScope(t *testing.T) {
-	scope := []string{"example.test", "10.0.0.0/8"}
+	scope := []string{"*.example.test", "10.0.0.0/8"}
 	exclusions := []string{"uat*.example.test", "*.uat*.example.test", "10.9.9.9"}
 	cases := []struct {
 		host string
@@ -28,6 +28,9 @@ func TestHostInScope(t *testing.T) {
 		if got := hostInScope(c.host, scope, exclusions); got != c.want {
 			t.Errorf("hostInScope(%q) = %v, want %v", c.host, got, c.want)
 		}
+	}
+	if hostInScope("api.strict.test", []string{"strict.test"}, nil) {
+		t.Error("an exact host rule must not authorize its subdomains")
 	}
 }
 
@@ -232,6 +235,112 @@ func TestAspiraPresetLoads(t *testing.T) {
 		if !hostExcluded(host, eng.Exclusions) {
 			t.Errorf("preset should exclude %s", host)
 		}
+	}
+}
+
+func TestFlexportPresetEnablesHardMode(t *testing.T) {
+	b, err := programsFS.ReadFile("programs/flexport-vdp.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var eng Engagement
+	if err := json.Unmarshal(b, &eng); err != nil {
+		t.Fatal(err)
+	}
+	if !eng.HardMode {
+		t.Fatal("flexport preset must enable hard mode")
+	}
+	if eng.MinRationale < 20 {
+		t.Fatalf("min rationale = %d, want >= 20", eng.MinRationale)
+	}
+	if eng.MaxRPS > 5 {
+		t.Fatalf("maxRps = %d, want <= 5", eng.MaxRPS)
+	}
+	want := []string{"*.flexport.com", "*.transmissionapp.com", "*.deliverr.com", "*.convoy.com"}
+	for _, scope := range want {
+		found := false
+		for _, v := range eng.Scope {
+			if v == scope {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("preset scope is missing %s", scope)
+		}
+	}
+	if !hostExcluded("developers.flexport.com", eng.Exclusions) {
+		t.Fatal("preset must exclude the self-registration forum")
+	}
+}
+
+func TestCredentialVaultRedactionAndPlaceholders(t *testing.T) {
+	v := &CredentialVault{values: map[string]string{
+		"bpost_user": "ETR_PRO_TEST", "bpost_pass": "Test1234@1",
+		"bpost_session": "JSESSIONID=abc123; XSRF-TOKEN=xyz789",
+	}}
+	old := vaultForRedaction
+	vaultForRedaction = v
+	defer func() { vaultForRedaction = old }()
+
+	raw := "POST password=Test1234@1\nSet-Cookie: JSESSIONID=abc123; XSRF-TOKEN=xyz789\nAuthorization: Bearer abc"
+	red := redactSecrets(raw)
+	for _, secret := range []string{"Test1234@1", "abc123", "xyz789"} {
+		if strings.Contains(red, secret) {
+			t.Errorf("secret %q leaked into redacted text: %s", secret, red)
+		}
+	}
+	if !strings.Contains(red, "[redacted:bpost_pass]") || !strings.Contains(red, "Set-Cookie: [redacted]") {
+		t.Fatalf("redaction markers missing: %s", red)
+	}
+
+	argv, err := expandAuth([]string{"curl", "-H", "Cookie: {auth:bpost_session}", "-d", "user={auth:bpost_user}&pass={auth:bpost_pass}"}, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(argv, " ")
+	if !strings.Contains(joined, "JSESSIONID=abc123") || !strings.Contains(joined, "Test1234@1") {
+		t.Fatalf("vault placeholders were not expanded: %s", joined)
+	}
+	if _, err := expandAuth([]string{"curl", "-H", "Cookie: {auth:missing}"}, v); err == nil {
+		t.Fatal("missing credential must fail at execution time")
+	}
+}
+
+func TestBuildArgsRejectsUnsafeBody(t *testing.T) {
+	tool := &ToolDef{Name: "http-post-form-session", Binary: "curl", ArgsTemplate: []string{"--data-binary", "{body}", "{url}"}}
+	for _, bad := range []string{"@/etc/passwd", "a=b\r\nX-Evil: 1"} {
+		if _, err := buildArgs(tool, map[string]string{"body": bad, "url": "https://etracker.bpost.cloud/pro/"}, &Task{}, Engagement{}); err == nil {
+			t.Errorf("unsafe body %q should be blocked", bad)
+		}
+	}
+	if _, err := buildArgs(tool, map[string]string{"body": "a=b&c=d", "url": "https://etracker.bpost.cloud/pro/"}, &Task{}, Engagement{}); err != nil {
+		t.Fatalf("valid body rejected: %v", err)
+	}
+}
+
+func TestBpostPresetLoads(t *testing.T) {
+	b, err := programsFS.ReadFile("programs/bpost-etracker-vdp.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var eng Engagement
+	if err := json.Unmarshal(b, &eng); err != nil {
+		t.Fatal(err)
+	}
+	if eng.Program != "bpost e-tracker VDP" {
+		t.Fatalf("unexpected program name: %q", eng.Program)
+	}
+	if !eng.HardMode || eng.MinRationale < 20 || eng.MaxRPS > 5 {
+		t.Fatalf("bpost preset must enable hard mode: %+v", eng)
+	}
+	if len(eng.Scope) != 1 || hostFromValue(eng.Scope[0]) != "etracker.bpost.cloud" {
+		t.Fatalf("bpost scope must be the single production asset: %v", eng.Scope)
+	}
+	if hostInScope("uat.etracker.bpost.cloud", eng.Scope, eng.Exclusions) {
+		t.Fatal("preset must not allow non-production hosts")
+	}
+	if strings.Contains(string(b), "Test1234@1") || strings.Contains(string(b), "ETR_PRO_TEST") {
+		t.Fatal("credentials must not be stored in the preset")
 	}
 }
 

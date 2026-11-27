@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -88,6 +89,17 @@ func main() {
 		fmt.Fprintf(os.Stderr, "AEGIS-7 failed to open state: %v\n", err)
 		os.Exit(1)
 	}
+	authPath := strings.TrimSuffix(*dataPath, filepath.Ext(*dataPath)) + ".auth.json"
+	vault, err := NewCredentialVault(authPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "AEGIS-7 failed to open credential vault: %v\n", err)
+		os.Exit(1)
+	}
+	vaultForRedaction = vault
+	_ = store.Update(func(st *State) error {
+		scrubState(st)
+		return nil
+	})
 	found := detectTools(store.data.Tools)
 	store.Log("INFO", "core", fmt.Sprintf("%s %s ready; %d/%d registry tools detected on PATH", brand.Name, version, found, len(store.data.Tools)))
 	if !isLoopback(*addr) {
@@ -96,7 +108,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           newServer(store, staticHandler()),
+		Handler:           newServer(store, staticHandler(), vault),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	fmt.Printf("  █████  AEGIS-7 %s\n  █     %s\n  █     %s\n", version, brand.Tagline, brand.Footer)

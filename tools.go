@@ -88,6 +88,11 @@ func buildArgs(t *ToolDef, params map[string]string, _ *Task, eng Engagement) ([
 				if err := validateHeader(v); err != nil {
 					return nil, fmt.Errorf("unsafe header for tool %s: %v", t.Name, err)
 				}
+			case "body", "data", "data1", "data2", "data3":
+				v = params[key]
+				if strings.ContainsAny(v, "\r\n\x00") || strings.HasPrefix(strings.TrimSpace(v), "@") {
+					return nil, fmt.Errorf("unsafe %s parameter for tool %s: control characters or curl @file expansion", key, t.Name)
+				}
 			default:
 				v = params[key]
 			}
@@ -154,7 +159,10 @@ func hostMatchesRule(host, rule string) bool {
 	if normalized == "" || normalized == "*" {
 		return true
 	}
-	if host == normalized || strings.HasSuffix(host, "."+normalized) {
+	// Exact host rules must stay exact. A program that lists one production
+	// hostname must not silently authorize its subdomains; wildcard rules
+	// (for example *.example.test) are the explicit way to include those.
+	if host == normalized {
 		return true
 	}
 	for _, pattern := range []string{rule, normalized} {
@@ -339,6 +347,8 @@ func addAssetLocked(st *State, a *Asset) bool {
 var assetDiscoveryNames = []string{
 	"subfinder", "dnsx", "dig", "curl-crtsh", "nmap", "httpx", "ffuf", "feroxbuster",
 	"nuclei", "http-get-identified", "http-get-identified-custom", "http-get-identified-custom2",
+	"http-get-session", "http-get-session-header", "http-get-bearer",
+	"http-post-form-session", "http-post-json-session",
 }
 
 func isAssetDiscoveryTool(tool string) bool {
@@ -360,7 +370,7 @@ func ingestOutput(st *State, task *Task, tool, output string, params map[string]
 		}
 		task.Notes = append(task.Notes, Note{
 			ID: newID("note"), Author: "tool:" + tool, Kind: "observation",
-			Body: fmt.Sprintf("Output from %s:\n%s", tool, truncate(summary, 6000)), At: now(),
+			Body: redactSecrets(fmt.Sprintf("Output from %s:\n%s", tool, truncate(summary, 6000))), At: now(),
 		})
 		return 0
 	}
