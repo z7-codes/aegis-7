@@ -7,7 +7,7 @@
   {"name":"ffuf","binary":"ffuf","category":"content","risk":"medium","needsApproval":true,"timeoutSec":180,"argsTemplate":["-u","{url}/FUZZ","-w","{wordlist}","-silent","-rate","10"],"description":"Low-rate content discovery","enabled":true},
   {"name":"feroxbuster","binary":"feroxbuster","category":"content","risk":"medium","needsApproval":true,"timeoutSec":180,"argsTemplate":["-u","{url}","--silent","--rate","10"],"description":"Content discovery","enabled":true},
   {"name":"nuclei","binary":"nuclei","category":"surface","risk":"medium","needsApproval":true,"timeoutSec":240,"argsTemplate":["-u","{url}","-silent","-rate-limit","5"],"description":"Template-based checks (low rate)","enabled":true},
-  {"name":"nmap-lab","binary":"nmap","category":"network","risk":"high","needsApproval":true,"timeoutSec":300,"argsTemplate":["-sS","-sV","--top-ports","100","{host}"],"description":"Lab-only non-disruptive port scan","enabled":true},
+  {"name":"nmap-lab","binary":"nmap","category":"network","risk":"high","needsApproval":true,"timeoutSec":300,"argsTemplate":["-sT","-sV","--top-ports","100","{host}"],"description":"Lab-only TCP connect scan (no raw-socket/root required)","enabled":true},
   {"name":"curl","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","{url}"],"description":"Read-only HTTP request","enabled":true},
   {"name":"jq","binary":"jq","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["."],"description":"JSON processing helper","enabled":true},
   {"name":"python3","binary":"python3","category":"web","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["-c","print(1)"],"description":"Local helper scripts","enabled":true},

@@ -47,7 +47,7 @@ func generateReport(brand Brand, f *Finding, duplicateLocal bool) string {
 	}
 	fmt.Fprintf(&b, "- fingerprint: %s\n", f.Fingerprint)
 	b.WriteString("\n> Private Bugcrowd / HackerOne / program duplicate databases are not accessible to this tool. ")
-	b.WriteString("No non-duplicate guarantee is made.\n")
+	b.WriteString("No guarantee about duplicate status is made.\n")
 	return b.String()
 }
 

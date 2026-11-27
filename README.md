@@ -135,6 +135,14 @@ prompt text is copied.
 
 ---
 
+## Network exposure
+
+AEGIS-7 has **no built-in authentication**. It is designed to bind to `127.0.0.1`
+(the default) or Docker's loopback port mapping. If you start it with a non-loopback
+`-addr`, the backend writes a WARN to its log. Before exposing it on a LAN, put it
+behind an authenticated reverse proxy or an SSH tunnel. Never commit `data/state.json` —
+it can contain captured traffic, notes, and findings.
+
 ## Storage
 
 All state lives in one JSON file: `data/state.json` locally, `/data/state.json` in Docker.

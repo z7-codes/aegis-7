@@ -1,10 +1,11 @@
 FROM golang:1.27-alpine AS build
+ARG VERSION=1.0.1
 WORKDIR /src
 COPY go.mod ./
 COPY *.go ./
 COPY static ./static
 COPY brand.json tools.json ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /aegis-7 .
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /aegis-7 .
 
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates bash \

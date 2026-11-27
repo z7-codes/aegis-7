@@ -29,7 +29,12 @@ function paintToggle() {
   pill.classList.toggle('off', queue.length > 0);
 }
 
-$('#toggle').onclick = () => { save(); cfg.enabled = !cfg.enabled; chrome.storage.local.set({enabled: cfg.enabled}); paintToggle(); log('Capture ' + (cfg.enabled ? 'enabled' : 'paused')); };
+$('#toggle').onclick = () => {
+  cfg.enabled = !cfg.enabled;
+  save();
+  paintToggle();
+  log('Capture ' + (cfg.enabled ? 'enabled' : 'paused'));
+};
 $('#flush').onclick = () => { const items = queue.slice(); queue = []; items.forEach(send); paintToggle(); };
 
 function log(msg) { $('#log').textContent = msg; }

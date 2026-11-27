@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os/exec"
 	"regexp"
@@ -40,19 +41,17 @@ func detectTools(tools []*ToolDef) (found int) {
 
 var placeholderRe = regexp.MustCompile(`\{([a-z_]+)\}`)
 
-func buildArgs(t *ToolDef, params map[string]string, task *Task) ([]string, error) {
+func buildArgs(t *ToolDef, params map[string]string, _ *Task) ([]string, error) {
 	bin := t.Binary
 	if t.Path != "" {
 		bin = t.Path
 	}
 	args := []string{bin}
-	seen := map[string]bool{}
 	for _, item := range t.ArgsTemplate {
 		matches := placeholderRe.FindAllStringSubmatch(item, -1)
 		rendered := item
 		for _, m := range matches {
 			key := m[1]
-			seen[key] = true
 			v, ok := params[key]
 			if !ok || strings.TrimSpace(v) == "" {
 				return nil, fmt.Errorf("missing parameter {%s} for tool %s", key, t.Name)
@@ -60,13 +59,6 @@ func buildArgs(t *ToolDef, params map[string]string, task *Task) ([]string, erro
 			rendered = strings.ReplaceAll(rendered, m[0], v)
 		}
 		args = append(args, rendered)
-	}
-	if _, ok := seen["domain"]; !ok && task != nil && len(task.Scope) > 0 {
-		if _, hasHost := seen["host"]; !hasHost {
-			if _, hasURL := seen["url"]; !hasURL {
-				// Explicit callers may rely on defaults; do not add scope silently.
-			}
-		}
 	}
 	return args, nil
 }
@@ -100,9 +92,21 @@ func hostInScope(host string, scope []string) bool {
 	if host == "" {
 		return true
 	}
+	ip := net.ParseIP(host)
 	for _, raw := range scope {
 		s := strings.ToLower(strings.TrimSpace(raw))
 		s = strings.TrimPrefix(s, "*.")
+		if s == "" || s == "*" {
+			return true
+		}
+		// CIDR scope entries must actually allow addresses inside the range.
+		if _, network, err := net.ParseCIDR(s); err == nil {
+			if ip != nil && network.Contains(ip) {
+				return true
+			}
+			continue
+		}
+		s = hostFromValue(s)
 		if s == "" || s == "*" {
 			return true
 		}
@@ -203,7 +207,7 @@ var (
 	hostLineRe = regexp.MustCompile(`(?i)^(?:\*\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)$`)
 	ipLineRe   = regexp.MustCompile(`^([0-9]{1,3}(?:\.[0-9]{1,3}){3})$`)
 	urlLineRe  = regexp.MustCompile(`https?://[^\s"'<>]+`)
-	nmapHostRe = regexp.MustCompile(`Nmap scan report for (?:\S+ )?([\w.-]+)`)
+	nmapHostRe = regexp.MustCompile(`Nmap scan report for (?:\S+ )?\[?([\w.:-]+)\]?`)
 	nmapPortRe = regexp.MustCompile(`(\d+)/(tcp|udp)\s+open`)
 )
 
@@ -236,7 +240,7 @@ func addAssetLocked(st *State, a *Asset) bool {
 // ingestOutput turns CLI output into graph assets plus a research note.
 func ingestOutput(st *State, task *Task, tool, output string) int {
 	added := 0
-	hosts := map[string]bool{}
+	lastHost := ""
 	src := "tool:" + tool
 
 	for _, raw := range strings.Split(output, "\n") {
@@ -245,18 +249,20 @@ func ingestOutput(st *State, task *Task, tool, output string) int {
 			continue
 		}
 		if m := nmapHostRe.FindStringSubmatch(line); len(m) == 2 {
-			hosts[m[1]] = true
-		}
-		if m := nmapPortRe.FindStringSubmatch(line); len(m) == 3 {
-			portHost := ""
-			for h := range hosts {
-				portHost = h
-				break
+			lastHost = m[1]
+			kind := "domain"
+			if ipLineRe.MatchString(lastHost) {
+				kind = "ip"
 			}
+			if addAssetLocked(st, &Asset{Type: kind, Value: lastHost, Source: src, TaskID: task.ID}) {
+				added++
+			}
+		}
+		if m := nmapPortRe.FindStringSubmatch(line); len(m) == 3 && lastHost != "" {
 			if addAssetLocked(st, &Asset{
-				Type: "port", Value: fmt.Sprintf("%s:%s/%s", portHost, m[1], m[2]),
-				Label: fmt.Sprintf("%s:%s", portHost, m[1]), Source: src, TaskID: task.ID,
-				Links: []string{portHost},
+				Type: "port", Value: fmt.Sprintf("%s:%s/%s", lastHost, m[1], m[2]),
+				Label: fmt.Sprintf("%s:%s", lastHost, m[1]), Source: src, TaskID: task.ID,
+				Links: []string{lastHost},
 			}) {
 				added++
 			}
@@ -277,6 +283,27 @@ func ingestOutput(st *State, task *Task, tool, output string) int {
 		if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
 			if addAssetLocked(st, &Asset{Type: "site", Value: line, Source: src, TaskID: task.ID}) {
 				added++
+			}
+		}
+	}
+
+	// crt.sh returns a JSON array of certificate records.
+	if strings.HasPrefix(strings.ToLower(tool), "curl-crtsh") && strings.HasPrefix(strings.TrimSpace(output), "[") {
+		var records []struct {
+			CommonName string `json:"common_name"`
+			NameValue  string `json:"name_value"`
+		}
+		if err := json.Unmarshal([]byte(output), &records); err == nil {
+			for _, rec := range records {
+				names := append([]string{rec.CommonName}, strings.Split(rec.NameValue, "\n")...)
+				for _, name := range names {
+					name = strings.TrimPrefix(strings.TrimSpace(name), "*.")
+					if hostLineRe.MatchString(name) {
+						if addAssetLocked(st, &Asset{Type: "domain", Value: name, Source: src, TaskID: task.ID}) {
+							added++
+						}
+					}
+				}
 			}
 		}
 	}

@@ -45,20 +45,21 @@ type Note struct {
 }
 
 type ToolCall struct {
-	ID         string   `json:"id"`
-	ApprovalID string   `json:"approvalId,omitempty"`
-	Tool       string   `json:"tool"`
-	Command    string   `json:"command"`
-	Args       []string `json:"args,omitempty"`
-	Rationale  string   `json:"rationale"`
-	Risk       string   `json:"risk"`
-	Status     string   `json:"status"` // proposed | approved | running | done | failed | logged
-	Result     string   `json:"result,omitempty"`
-	ExitCode   int      `json:"exitCode,omitempty"`
-	ApprovedBy string   `json:"approvedBy,omitempty"`
-	DurationMS int64    `json:"durationMs,omitempty"`
-	Truncated  bool     `json:"truncated,omitempty"`
-	At         string   `json:"at"`
+	ID         string            `json:"id"`
+	ApprovalID string            `json:"approvalId,omitempty"`
+	Tool       string            `json:"tool"`
+	Command    string            `json:"command"`
+	Args       []string          `json:"args,omitempty"`
+	Params     map[string]string `json:"params,omitempty"`
+	Rationale  string            `json:"rationale"`
+	Risk       string            `json:"risk"`
+	Status     string            `json:"status"` // proposed | approved | running | done | failed | logged
+	Result     string            `json:"result,omitempty"`
+	ExitCode   int               `json:"exitCode,omitempty"`
+	ApprovedBy string            `json:"approvedBy,omitempty"`
+	DurationMS int64             `json:"durationMs,omitempty"`
+	Truncated  bool              `json:"truncated,omitempty"`
+	At         string            `json:"at"`
 }
 
 type Approval struct {

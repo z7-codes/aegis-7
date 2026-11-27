@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-AEGIS_VERSION="1.0.0"
+AEGIS_VERSION="1.0.1"
 INSTALL_DIR="${HOME}/.local/bin"
 
 usage() {
@@ -38,7 +38,7 @@ command -v go >/dev/null 2>&1 || { echo "Go 1.22+ is required (found no go binar
 
 cd "$(dirname "$0")"
 mkdir -p data
-go build -trimpath -ldflags "-s -w" -o aegis-7 .
+go build -trimpath -ldflags "-s -w -X main.version=${AEGIS_VERSION}" -o aegis-7 .
 
 if [ "$MODE" = "here" ]; then
   echo "Built ./aegis-7 (AEGIS-7 v${AEGIS_VERSION})"

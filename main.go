@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -17,6 +18,22 @@ var staticFS embed.FS
 
 //go:embed brand.json
 var brandJSON []byte
+
+// version is injected with -ldflags "-X main.version=x.y.z" by the Makefile.
+var version = "dev"
+
+func isLoopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
 
 func loadBrand() Brand {
 	var b Brand
@@ -60,20 +77,26 @@ func main() {
 	flag.Parse()
 
 	brand := loadBrand()
+	if version == "dev" {
+		version = brand.Version
+	}
 	store, err := NewStore(*dataPath, brand, defaultTools())
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "AEGIS-7 failed to open state: %v\n", err)
 		os.Exit(1)
 	}
 	found := detectTools(store.data.Tools)
-	store.Log("INFO", "core", fmt.Sprintf("%s %s ready; %d/%d registry tools detected on PATH", brand.Name, brand.Version, found, len(store.data.Tools)))
+	store.Log("INFO", "core", fmt.Sprintf("%s %s ready; %d/%d registry tools detected on PATH", brand.Name, version, found, len(store.data.Tools)))
+	if !isLoopback(*addr) {
+		store.Log("WARN", "core", fmt.Sprintf("console bound to %s (non-loopback). Use a reverse proxy with authentication — the API has no built-in auth.", *addr))
+	}
 
 	srv := &http.Server{
 		Addr:              *addr,
 		Handler:           newServer(store, staticHandler()),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	fmt.Printf("  █████  AEGIS-7 %s\n  █     %s\n  █     %s\n", brand.Version, brand.Tagline, brand.Footer)
+	fmt.Printf("  █████  AEGIS-7 %s\n  █     %s\n  █     %s\n", version, brand.Tagline, brand.Footer)
 	fmt.Printf("  Console: http://%s\n  State:   %s\n", *addr, *dataPath)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "server error: %v\n", err)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ func newServer(s *Store, static http.Handler) http.Handler {
 	mux.HandleFunc("PATCH /api/tasks/{id}", srv.patchTask)
 	mux.HandleFunc("POST /api/tasks/{id}/notes", srv.addNote)
 	mux.HandleFunc("POST /api/tasks/{id}/toolcalls", srv.addToolCall)
+	mux.HandleFunc("POST /api/tasks/{id}/sessions", srv.manageSession)
 
 	mux.HandleFunc("POST /api/tasks/{id}/approvals", srv.createApproval)
 	mux.HandleFunc("POST /api/approvals/{id}/decide", srv.decideApproval)
@@ -43,6 +45,7 @@ func newServer(s *Store, static http.Handler) http.Handler {
 	mux.HandleFunc("GET /api/assets", srv.listAssets)
 
 	mux.HandleFunc("POST /api/traffic", srv.addTraffic)
+	mux.HandleFunc("POST /api/traffic/{id}/link", srv.linkTraffic)
 	mux.HandleFunc("GET /api/traffic/search", srv.searchTraffic)
 
 	mux.HandleFunc("POST /api/findings", srv.createFinding)
@@ -58,8 +61,19 @@ func newServer(s *Store, static http.Handler) http.Handler {
 	mux.HandleFunc("PUT /api/llm", srv.putLLM)
 	mux.HandleFunc("GET /api/logs", srv.getLogs)
 
-	mux.Handle("/", srv.static)
+	mux.Handle("/", srv.staticOr404())
 	return withCORS(mux)
+}
+
+// staticOr404 keeps unknown API paths from silently returning the SPA HTML.
+func (s *Server) staticOr404() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			apiError(w, http.StatusNotFound, "endpoint not found")
+			return
+		}
+		s.static.ServeHTTP(w, r)
+	})
 }
 
 func withCORS(next http.Handler) http.Handler {
@@ -295,6 +309,59 @@ func (s *Server) addToolCall(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, call)
 }
 
+// manageSession closes active sessions and optionally opens a new one.
+func (s *Server) manageSession(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var in struct {
+		Action  string `json:"action"` // end (default) | start
+		Summary string `json:"summary"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON")
+		return
+	}
+	if in.Action == "" {
+		in.Action = "end"
+	}
+	if in.Action != "start" && in.Action != "end" {
+		apiError(w, 400, "action must be start or end")
+		return
+	}
+	var out []Session
+	err := s.store.Update(func(st *State) error {
+		t := findTask(st, id)
+		if t == nil {
+			return fmt.Errorf("task not found")
+		}
+		for i := range t.Sessions {
+			if !t.Sessions[i].Active {
+				continue
+			}
+			t.Sessions[i].Active = false
+			t.Sessions[i].EndedAt = now()
+			if strings.TrimSpace(in.Summary) != "" {
+				t.Sessions[i].Summary = in.Summary
+			}
+		}
+		if in.Action == "start" {
+			summary := in.Summary
+			if summary == "" {
+				summary = "Session started by operator"
+			}
+			t.Sessions = append(t.Sessions, Session{ID: newID("sess"), StartedAt: now(), Summary: summary, Active: true})
+		}
+		t.UpdatedAt = now()
+		out = t.Sessions
+		logLocked(st, "INFO", "tasks", fmt.Sprintf("session %s on task %s", in.Action, id))
+		return nil
+	})
+	if err != nil {
+		apiError(w, 404, err.Error())
+		return
+	}
+	writeJSON(w, 200, out)
+}
+
 func (s *Server) createApproval(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	var in struct{ Title, Action, Risk, Rationale, RequestedBy string }
@@ -509,7 +576,8 @@ func (s *Server) proposeTool(w http.ResponseWriter, r *http.Request) {
 
 	call := ToolCall{
 		ID: newID("call"), Tool: in.Tool, Command: strings.Join(argv, " "), Args: argv,
-		Rationale: in.Rationale, Risk: toolCopy.Risk, Status: "proposed", At: now(),
+		Params: in.Params, Rationale: in.Rationale, Risk: toolCopy.Risk,
+		Status: "proposed", At: now(),
 	}
 	approval := &Approval{
 		ID: newID("apr"), TaskID: in.TaskID,
@@ -590,8 +658,26 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		if def == nil {
 			return fmt.Errorf("tool not registered: %s", call.Tool)
 		}
+		if !def.Enabled {
+			return fmt.Errorf("tool disabled since proposal: %s", call.Tool)
+		}
 		toolCopy = *def
-		argv = append([]string{}, call.Args...)
+		params := call.Params
+		if params == nil {
+			params = map[string]string{}
+		}
+		// Rebuild from the current registry and re-check scope at execution time.
+		fresh, err := buildArgs(def, params, t)
+		if err != nil {
+			return fmt.Errorf("proposal no longer valid: %w", err)
+		}
+		if err := checkSafety(fresh, params, t.Scope); err != nil {
+			return fmt.Errorf("safety re-check failed: %w", err)
+		}
+		argv = fresh
+		call.Args = append([]string{}, fresh...)
+		call.Command = strings.Join(fresh, " ")
+		call.Params = params
 		taskID = t.ID
 		call.Status = "running"
 		t.Status = "running"
@@ -712,7 +798,7 @@ func (s *Server) syncAssets(w http.ResponseWriter, r *http.Request) {
 				u = ep.Value
 			}
 			candidates = append(candidates, &Asset{
-				Type: "endpoint", Value: u, Label: ep.Method, Links: []string{u},
+				Type: "endpoint", Value: u, Label: ep.Method, Links: []string{hostFromValue(u)},
 			})
 		}
 		for _, a := range in.Assets {
@@ -804,6 +890,20 @@ func (s *Server) addTraffic(w http.ResponseWriter, r *http.Request) {
 		if len(st.Traffic) > 5000 {
 			st.Traffic = st.Traffic[len(st.Traffic)-5000:]
 		}
+		// Captured evidence also enriches the asset graph.
+		host := in.Host
+		if host != "" {
+			kind := "domain"
+			if ipLineRe.MatchString(host) {
+				kind = "ip"
+			}
+			addAssetLocked(st, &Asset{Type: kind, Value: host, Source: "traffic", TaskID: in.TaskID})
+			if u, err := url.Parse(in.URL); err == nil && u.Scheme != "" {
+				root := u.Scheme + "://" + u.Host
+				addAssetLocked(st, &Asset{Type: "site", Value: root, Source: "traffic", TaskID: in.TaskID, Links: []string{host}})
+			}
+			addAssetLocked(st, &Asset{Type: "endpoint", Value: in.URL, Label: in.Method, Source: "traffic", TaskID: in.TaskID, Links: []string{host}})
+		}
 		logLocked(st, "INFO", "traffic", fmt.Sprintf("captured %s %s -> %d", in.Method, in.URL, in.Status))
 		return nil
 	})
@@ -812,6 +912,56 @@ func (s *Server) addTraffic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 201, map[string]string{"id": in.ID})
+}
+
+// linkTraffic attaches a captured request to a finding and records the link in notes.
+func (s *Server) linkTraffic(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	var in struct {
+		FindingID string `json:"findingId"`
+		Note      string `json:"note"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON")
+		return
+	}
+	if in.FindingID == "" {
+		apiError(w, 400, "findingId required")
+		return
+	}
+	err := s.store.Update(func(st *State) error {
+		var entry *TrafficEntry
+		for _, e := range st.Traffic {
+			if e.ID == id {
+				entry = e
+				break
+			}
+		}
+		if entry == nil {
+			return fmt.Errorf("traffic entry not found")
+		}
+		f := findFinding(st, in.FindingID)
+		if f == nil {
+			return fmt.Errorf("finding not found")
+		}
+		entry.FindingID = f.ID
+		if t := findTask(st, f.TaskID); t != nil {
+			body := in.Note
+			if body == "" {
+				body = fmt.Sprintf("Linked traffic evidence: %s %s -> %d\nRequest:\n%s\nResponse:\n%s",
+					entry.Method, entry.URL, entry.Status, truncate(entry.RequestBody, 1200), truncate(entry.ResponseBody, 1200))
+			}
+			t.Notes = append(t.Notes, Note{ID: newID("note"), Author: "operator", Kind: "observation", Body: body, At: now()})
+			t.UpdatedAt = now()
+		}
+		logLocked(st, "INFO", "traffic", fmt.Sprintf("linked traffic %s to finding %s", id, f.ID))
+		return nil
+	})
+	if err != nil {
+		apiError(w, 404, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]bool{"linked": true})
 }
 
 func (s *Server) searchTraffic(w http.ResponseWriter, r *http.Request) {
@@ -865,7 +1015,7 @@ func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
 		f.ScopeCompliance = "Tested only against explicitly authorized scope; no data access, state change, DoS, or block evasion."
 	}
 	if f.Originality == "" {
-		f.Originality = "Observed independently during this authorized assessment. The program's private duplicate database is not accessible; no duplicate claim is made."
+		f.Originality = "Observed independently during this authorized assessment. I cannot access the program's private duplicate database and make no claim about duplicate status."
 	}
 	f.Fingerprint = fingerprintOf(&f)
 	f.CreatedAt, f.UpdatedAt = now(), now()

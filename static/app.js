@@ -136,6 +136,7 @@ function renderOverview() {
 
 /* ---------------- GRAPH ---------------- */
 const TYPE_COLORS = { domain:'#3ddc97', ip:'#38bdf8', port:'#f5b642', site:'#a78bfa', endpoint:'#ff8fab' };
+function graphX(i, total) { return total <= 1 ? 500 : 100 + i * (800 / (total - 1)); }
 function renderGraph(svgId, compact) {
   const svg = $('#' + svgId);
   if (!svg) return;
@@ -148,7 +149,7 @@ function renderGraph(svgId, compact) {
   const activeTypes = types.filter(t => byType[t].length);
   const pos = {};
   activeTypes.forEach((t, ti) => {
-    const x = 100 + ti * (800 / Math.max(1, activeTypes.length - 1 || 1));
+    const x = graphX(ti, activeTypes.length);
     byType[t].forEach((a, i) => {
       const n = byType[t].length;
       pos[a.id] = { x, y: 55 + (i + 0.5) * ((H - 110) / Math.max(1, n)) };
@@ -166,7 +167,7 @@ function renderGraph(svgId, compact) {
     });
   });
   activeTypes.forEach((t, ti) => {
-    const x = 100 + ti * (800 / Math.max(1, activeTypes.length - 1 || 1));
+    const x = graphX(ti, activeTypes.length);
     out += `<text x="${x}" y="26" fill="${TYPE_COLORS[t]||'#8ea2b7'}" font-size="11" font-family="monospace" text-anchor="middle">${esc(t.toUpperCase())}</text>`;
   });
   visible.forEach(a => {
@@ -218,6 +219,7 @@ function renderTaskDetail(t) {
         <button class="btn small" id="proposeBtn">Propose command</button>
         <button class="btn small" id="approvalBtn">Request approval</button>
         <button class="btn small" id="closeSessionBtn">Close session</button>
+        <button class="btn small" id="startSessionBtn">Start session</button>
       </div>
     </div>
     <div class="tabs">
@@ -228,7 +230,10 @@ function renderTaskDetail(t) {
     try { await api('/api/tasks/' + t.id, 'PATCH', { phase: b.dataset.phase }); toast('Phase → ' + b.dataset.phase); load(); } catch(e) { toast(e.message, true); }
   });
   $('#closeSessionBtn').onclick = async () => {
-    try { await api('/api/tasks/' + t.id + '/notes', 'POST', {author:'operator', kind:'research', body:'Session closed by operator.'}); toast('Session closed'); load(); } catch(e){ toast(e.message,true); }
+    try { await api('/api/tasks/' + t.id + '/sessions', 'POST', {action:'end', summary:'Session closed by operator'}); toast('Session closed'); load(); } catch(e){ toast(e.message,true); }
+  };
+  $('#startSessionBtn').onclick = async () => {
+    try { await api('/api/tasks/' + t.id + '/sessions', 'POST', {action:'start'}); toast('Session started'); load(); } catch(e){ toast(e.message,true); }
   };
   $('#noteBtn').onclick = () => noteModal(t.id);
   $('#proposeBtn').onclick = () => proposeModal(t);
@@ -360,9 +365,9 @@ function renderTraffic() {
     <div class="meta"><span>status ${esc(e.status)}</span><span>${esc(e.host)}</span><span>${time(e.at)}</span></div></div>
     <div class="detail-body">
       <h4>Request headers</h4><pre class="code">${headers(e.requestHeaders)||'(none)'}</pre>
-      <h4>Request body</h4><pre class="code">${esc(e.requestBody)||'(empty)'}</pre>
-      <h4>Response headers</h4><pre class="code">${headers(e.responseHeaders)||'(none)'}</pre>
-      <h4>Response body</h4><pre class="code">${esc(e.responseBody)||'(empty)'}</pre>
+      <h4>Request body</h4><pre class="code">${esc(e.requestBody || '(empty)')}</pre>
+      <h4>Response headers</h4><pre class="code">${headers(e.responseHeaders) || '(none)'}</pre>
+      <h4>Response body</h4><pre class="code">${esc(e.responseBody || '(empty)')}</pre>
     </div>`;
 }
 
@@ -446,15 +451,9 @@ function linkTrafficModal(f) {
   $('#lGo').onclick = async () => {
     const picked = $('input[name=tr]:checked');
     if (!picked) { toast('Select one request', true); return; }
-    const e = (S.traffic||[]).find(x=>x.id===picked.value);
-    const body = `Traffic evidence for finding ${f.title}\n${e.method} ${e.url} → ${e.status}\nRequest:\n${short(e.requestBody||'(empty)',1200)}\nResponse:\n${short(e.responseBody||'(empty)',1200)}`;
     try {
-      if (f.taskId) await api('/api/tasks/'+f.taskId+'/notes','POST',{author:'operator',kind:'observation',body});
-      else await api('/api/tasks','POST',{title:'Evidence for '+f.title,target:f.asset,scope:[f.asset]}).then(async t => {
-        await api('/api/tasks/'+t.id+'/notes','POST',{author:'operator',kind:'observation',body});
-        await api('/api/findings/'+f.id,'PATCH',{status:f.status});
-      });
-      closeModal(); toast('Evidence linked'); load();
+      await api('/api/traffic/' + picked.value + '/link', 'POST', {findingId: f.id});
+      closeModal(); toast('Evidence linked to finding'); load();
     } catch(err){ toast(err.message,true); }
   };
 }
