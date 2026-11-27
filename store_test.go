@@ -8,7 +8,7 @@ import (
 
 func TestHostInScope(t *testing.T) {
 	scope := []string{"example.test", "10.0.0.0/8"}
-	exclusions := []string{"uat*.example.test", "10.9.9.9"}
+	exclusions := []string{"uat*.example.test", "*.uat*.example.test", "10.9.9.9"}
 	cases := []struct {
 		host string
 		want bool
@@ -19,9 +19,10 @@ func TestHostInScope(t *testing.T) {
 		{"10.1.2.3", true},  // allowed by the 10.0.0.0/8 CIDR entry
 		{"11.1.2.3", false}, // outside the CIDR
 		{"other.org", false},
-		{"uat.example.test", false},     // excluded despite matching *.example.test
-		{"uat.api.example.test", false}, // wildcard exclusion matches multiple labels
-		{"10.9.9.9", false},             // excluded IP inside allowed CIDR
+		{"uat.example.test", false},          // excluded despite matching *.example.test
+		{"uat.api.example.test", false},      // wildcard exclusion matches multiple labels
+		{"docs.api.uat.example.test", false}, // *.uat*. rule matches nested subdomains
+		{"10.9.9.9", false},                  // excluded IP inside allowed CIDR
 	}
 	for _, c := range cases {
 		if got := hostInScope(c.host, scope, exclusions); got != c.want {
@@ -126,8 +127,21 @@ func TestAspiraPresetLoads(t *testing.T) {
 	if !has(eng.Scope, "*.reserveamerica.com") || !apiScope {
 		t.Fatalf("preset scope is incomplete: %v", eng.Scope)
 	}
-	if !has(eng.Exclusions, "uat*.reserveamerica.com") || !has(eng.Exclusions, "orms.reserveamerica.com") {
+	if !has(eng.Exclusions, "uat*.reserveamerica.com") || !has(eng.Exclusions, "*orms*.reserveamerica.com") ||
+		!has(eng.Exclusions, "*nonprod*.reserveamerica.com") ||
+		!has(eng.Exclusions, "*.dev*.reserveamerica.com") || !has(eng.Exclusions, "*.qa*.reserveamerica.com") {
 		t.Fatalf("preset exclusions are incomplete: %v", eng.Exclusions)
+	}
+	for _, host := range []string{
+		"chub.api.dev.reserveamerica.com",
+		"data.api.qa.reserveamerica.com",
+		"docs.api.uat.reserveamerica.com",
+		"www.nonprod.dataloader.reserveamerica.com",
+		"2a57j78lztda5joakq20jlljwrivtpe.green.ven.dev.reserveamerica.com",
+	} {
+		if !hostExcluded(host, eng.Exclusions) {
+			t.Errorf("preset should exclude %s", host)
+		}
 	}
 }
 
@@ -184,12 +198,25 @@ func TestAddAssetDedupe(t *testing.T) {
 	}
 }
 
+func hasLink(st *State, kind, value, link string) bool {
+	for _, a := range st.Assets {
+		if a.Type == kind && a.Value == value {
+			for _, l := range a.Links {
+				if l == link {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func TestIngestOutputAssets(t *testing.T) {
 	st := &State{}
 	task := &Task{ID: "task_test"}
 	nmap := "Nmap scan report for lab.example.test\n80/tcp open http\n" +
 		"Nmap scan report for 10.0.0.5\n443/tcp open https\n"
-	ingestOutput(st, task, "nmap-lab", nmap)
+	ingestOutput(st, task, "nmap-lab", nmap, map[string]string{"host": "lab.example.test"}, nil)
 	for _, want := range []struct{ kind, value string }{
 		{"domain", "lab.example.test"},
 		{"ip", "10.0.0.5"},
@@ -202,10 +229,69 @@ func TestIngestOutputAssets(t *testing.T) {
 	}
 
 	crt := `[{"common_name":"api.example.test","name_value":"www.example.test\n*.cdn.example.test"}]`
-	ingestOutput(st, task, "curl-crtsh", crt)
+	ingestOutput(st, task, "curl-crtsh", crt, map[string]string{"domain": "example.test"}, nil)
 	for _, name := range []string{"api.example.test", "www.example.test", "cdn.example.test"} {
 		if !hasAsset(st, "domain", name) {
 			t.Errorf("missing crt.sh domain %s", name)
+		}
+		if !hasLink(st, "domain", name, "example.test") {
+			t.Errorf("crt.sh domain %s is not linked to example.test", name)
+		}
+	}
+}
+
+func TestIngestLocalToolDoesNotCreateAsset(t *testing.T) {
+	st := &State{}
+	task := &Task{ID: "task_test", Target: "lab.example.test"}
+	ingestOutput(st, task, "whoami", "z7\n", nil, nil)
+	if len(st.Assets) != 0 {
+		t.Fatalf("local tools must not create assets, got %v", st.Assets)
+	}
+}
+
+func TestIngestSkipsExcludedAssets(t *testing.T) {
+	st := &State{}
+	task := &Task{ID: "task_test"}
+	crt := `[{"common_name":"www.nonprod.dataloader.reserveamerica.com","name_value":"api.reserveamerica.com"}]`
+	ingestOutput(st, task, "curl-crtsh", crt, map[string]string{"domain": "reserveamerica.com"},
+		[]string{"*nonprod*.reserveamerica.com"})
+	if hasAsset(st, "domain", "www.nonprod.dataloader.reserveamerica.com") {
+		t.Fatal("excluded nonprod host must not become an asset")
+	}
+	if !hasAsset(st, "domain", "api.reserveamerica.com") {
+		t.Fatal("in-scope CT name should still be ingested")
+	}
+	foundNote := false
+	for _, n := range task.Notes {
+		if strings.Contains(n.Body, "skipped because they match program exclusions") {
+			foundNote = true
+		}
+	}
+	if !foundNote {
+		t.Fatal("skipped assets should be recorded as a limitation note")
+	}
+}
+
+func TestIngestDigLinksIPAndCNAME(t *testing.T) {
+	st := &State{}
+	task := &Task{ID: "task_test"}
+	out := "a1us.aspiraconnect.com.\n75.2.13.209\n99.83.156.100\n"
+	ingestOutput(st, task, "dig", out, map[string]string{"domain": "psapi-rest.reserveamerica.com"}, nil)
+
+	for _, name := range []string{"psapi-rest.reserveamerica.com", "a1us.aspiraconnect.com"} {
+		if !hasAsset(st, "domain", name) {
+			t.Errorf("missing domain %s", name)
+		}
+	}
+	for _, ip := range []string{"75.2.13.209", "99.83.156.100"} {
+		if !hasAsset(st, "ip", ip) {
+			t.Errorf("missing IP %s", ip)
+		}
+		if hasAsset(st, "domain", ip) {
+			t.Errorf("IP %s was incorrectly added as a domain", ip)
+		}
+		if !hasLink(st, "ip", ip, "psapi-rest.reserveamerica.com") {
+			t.Errorf("IP %s is not linked to queried domain", ip)
 		}
 	}
 }

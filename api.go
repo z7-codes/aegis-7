@@ -54,6 +54,7 @@ func newServer(s *Store, static http.Handler) http.Handler {
 	mux.HandleFunc("POST /api/engagement/preset/{name}", srv.applyPreset)
 
 	mux.HandleFunc("POST /api/tasks", srv.createTask)
+	mux.HandleFunc("GET /api/tasks/{id}", srv.getTask)
 	mux.HandleFunc("PATCH /api/tasks/{id}", srv.patchTask)
 	mux.HandleFunc("POST /api/tasks/{id}/notes", srv.addNote)
 	mux.HandleFunc("POST /api/tasks/{id}/toolcalls", srv.addToolCall)
@@ -315,6 +316,18 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 201, task)
+}
+
+func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.store.mu.RLock()
+	defer s.store.mu.RUnlock()
+	t := findTask(s.store.data, id)
+	if t == nil {
+		apiError(w, 404, "task not found")
+		return
+	}
+	writeJSON(w, 200, t)
 }
 
 func (s *Server) patchTask(w http.ResponseWriter, r *http.Request) {
@@ -863,7 +876,7 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 			t.Notes = append(t.Notes, Note{ID: newID("note"), Author: "tool:stderr", Kind: "observation", Body: truncate(stderr, 4000), At: now()})
 		}
 		if code == 0 && strings.TrimSpace(stdout) != "" && call.Status == "done" {
-			count := ingestOutput(st, t, call.Tool, stdout)
+			count := ingestOutput(st, t, call.Tool, stdout, call.Params, st.Engagement.Exclusions)
 			logLocked(st, "INFO", "tools", fmt.Sprintf("tool %s completed in %s; %d new assets", call.Tool, elapsed.Round(1e6), count))
 		} else {
 			logLocked(st, "ERROR", "tools", fmt.Sprintf("tool %s exited %d: %v", call.Tool, code, runErr))

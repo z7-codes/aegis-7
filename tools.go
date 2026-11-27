@@ -104,7 +104,6 @@ func hostFromValue(v string) string {
 func hostMatchesRule(host, rule string) bool {
 	host = strings.ToLower(strings.TrimSpace(host))
 	rule = strings.ToLower(strings.TrimSpace(rule))
-	rule = strings.TrimPrefix(rule, "*.")
 	if rule == "" || rule == "*" {
 		return true
 	}
@@ -114,16 +113,36 @@ func hostMatchesRule(host, rule string) bool {
 		}
 		return false
 	}
-	rule = hostFromValue(rule)
-	if rule == "" || rule == "*" {
+	// Keep the original rule for path.Match: "*.uat*.example.com" must be able
+	// to match "docs.api.uat.example.com", not just "uat.example.com".
+	if strings.HasPrefix(rule, "*.") {
+		base := strings.TrimPrefix(rule, "*.")
+		if host == base || strings.HasSuffix(host, "."+base) {
+			return true
+		}
+	}
+	normalized := hostFromValue(rule)
+	if normalized == "" || normalized == "*" {
 		return true
 	}
-	if host == rule || strings.HasSuffix(host, "."+rule) {
+	if host == normalized || strings.HasSuffix(host, "."+normalized) {
 		return true
 	}
-	if strings.Contains(rule, "*") {
-		ok, _ := path.Match(rule, host)
-		return ok
+	for _, pattern := range []string{rule, normalized} {
+		if strings.Contains(pattern, "*") {
+			if ok, _ := path.Match(pattern, host); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hostExcluded(host string, exclusions []string) bool {
+	for _, rule := range exclusions {
+		if hostMatchesRule(host, rule) {
+			return true
+		}
 	}
 	return false
 }
@@ -134,10 +153,8 @@ func hostInScope(host string, scope, exclusions []string) bool {
 		return true
 	}
 	// Deny rules always win, even when a broad wildcard would allow the host.
-	for _, rule := range exclusions {
-		if hostMatchesRule(host, rule) {
-			return false
-		}
+	if hostExcluded(host, exclusions) {
+		return false
 	}
 	for _, rule := range scope {
 		if hostMatchesRule(host, rule) {
@@ -250,14 +267,29 @@ var (
 )
 
 func addAssetLocked(st *State, a *Asset) bool {
-	a.Value = strings.TrimSpace(a.Value)
+	a.Value = strings.TrimSuffix(strings.TrimSpace(a.Value), ".")
 	if a.Value == "" {
 		return false
 	}
 	for _, existing := range st.Assets {
-		if existing.Type == a.Type && existing.Value == a.Value {
-			return false
+		if existing.Type != a.Type || existing.Value != a.Value {
+			continue
 		}
+		changed := false
+		for _, link := range a.Links {
+			found := false
+			for _, old := range existing.Links {
+				if old == link {
+					found = true
+					break
+				}
+			}
+			if !found {
+				existing.Links = append(existing.Links, link)
+				changed = true
+			}
+		}
+		return changed
 	}
 	if a.ID == "" {
 		a.ID = newID("asset")
@@ -275,29 +307,94 @@ func addAssetLocked(st *State, a *Asset) bool {
 	return true
 }
 
-// ingestOutput turns CLI output into graph assets plus a research note.
-func ingestOutput(st *State, task *Task, tool, output string) int {
+var assetDiscoveryNames = []string{
+	"subfinder", "dnsx", "dig", "curl-crtsh", "nmap", "httpx", "ffuf", "feroxbuster",
+	"nuclei", "http-get-identified",
+}
+
+func isAssetDiscoveryTool(tool string) bool {
+	low := strings.ToLower(tool)
+	for _, name := range assetDiscoveryNames {
+		if strings.Contains(low, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// ingestOutput turns CLI output into linked graph assets plus research notes.
+func ingestOutput(st *State, task *Task, tool, output string, params map[string]string, exclusions []string) int {
+	if !isAssetDiscoveryTool(tool) {
+		summary := strings.TrimSpace(output)
+		if summary == "" {
+			summary = "(no output)"
+		}
+		task.Notes = append(task.Notes, Note{
+			ID: newID("note"), Author: "tool:" + tool, Kind: "observation",
+			Body: fmt.Sprintf("Output from %s:\n%s", tool, truncate(summary, 6000)), At: now(),
+		})
+		return 0
+	}
+
 	added := 0
+	skipped := 0
 	lastHost := ""
 	src := "tool:" + tool
+	low := strings.ToLower(tool)
 
+	// Every discovered item is linked back to the queried root so the graph
+	// shows "domain -> resolved IP / CNAME / CT name" instead of isolated dots.
+	root := ""
+	for _, key := range []string{"domain", "host", "url", "target"} {
+		if v := strings.TrimSpace(params[key]); v != "" {
+			root = hostFromValue(v)
+			break
+		}
+	}
+	if root == "" {
+		root = hostFromValue(task.Target)
+	}
+	linkRoot := func(value string) []string {
+		if root == "" || strings.EqualFold(root, value) {
+			return nil
+		}
+		return []string{root}
+	}
+	// Never promote an excluded host into the graph, even if the CLI printed it.
+	add := func(a *Asset) bool {
+		v := strings.TrimSuffix(strings.TrimSpace(a.Value), ".")
+		if v != "" && hostExcluded(hostFromValue(v), exclusions) {
+			skipped++
+			return false
+		}
+		return addAssetLocked(st, a)
+	}
+	if root != "" {
+		kind := "domain"
+		if ipLineRe.MatchString(root) {
+			kind = "ip"
+		}
+		add(&Asset{Type: kind, Value: root, Source: src, TaskID: task.ID})
+	}
+
+	ctNonJSON := false
 	for _, raw := range strings.Split(output, "\n") {
-		line := strings.TrimSpace(raw)
+		line := strings.TrimSuffix(strings.TrimSpace(raw), ".")
 		if line == "" {
 			continue
 		}
 		if m := nmapHostRe.FindStringSubmatch(line); len(m) == 2 {
-			lastHost = m[1]
+			lastHost = strings.TrimSuffix(m[1], ".")
 			kind := "domain"
 			if ipLineRe.MatchString(lastHost) {
 				kind = "ip"
 			}
-			if addAssetLocked(st, &Asset{Type: kind, Value: lastHost, Source: src, TaskID: task.ID}) {
+			if add(&Asset{Type: kind, Value: lastHost, Source: src, TaskID: task.ID, Links: linkRoot(lastHost)}) {
 				added++
 			}
 		}
 		if m := nmapPortRe.FindStringSubmatch(line); len(m) == 3 && lastHost != "" {
-			if addAssetLocked(st, &Asset{
+			if add(&Asset{
 				Type: "port", Value: fmt.Sprintf("%s:%s/%s", lastHost, m[1], m[2]),
 				Label: fmt.Sprintf("%s:%s", lastHost, m[1]), Source: src, TaskID: task.ID,
 				Links: []string{lastHost},
@@ -305,44 +402,52 @@ func ingestOutput(st *State, task *Task, tool, output string) int {
 				added++
 			}
 		}
-		low := strings.ToLower(tool)
 		if low == "subfinder" || low == "dnsx" || strings.HasPrefix(low, "dig") || strings.HasPrefix(low, "curl-crtsh") {
-			if m := hostLineRe.FindStringSubmatch(line); len(m) == 2 {
-				if addAssetLocked(st, &Asset{Type: "domain", Value: m[1], Source: src, TaskID: task.ID}) {
+			// An IPv4 answer is an IP asset, never a domain asset.
+			if ipLineRe.MatchString(line) {
+				if add(&Asset{Type: "ip", Value: line, Source: src, TaskID: task.ID, Links: linkRoot(line)}) {
 					added++
 				}
+				continue
 			}
-			if m := ipLineRe.FindStringSubmatch(line); len(m) == 2 {
-				if addAssetLocked(st, &Asset{Type: "ip", Value: m[1], Source: src, TaskID: task.ID}) {
+			if m := hostLineRe.FindStringSubmatch(line); len(m) == 2 {
+				name := strings.TrimSuffix(m[1], ".")
+				if add(&Asset{Type: "domain", Value: name, Source: src, TaskID: task.ID, Links: linkRoot(name)}) {
 					added++
 				}
 			}
 		}
 		if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
-			if addAssetLocked(st, &Asset{Type: "site", Value: line, Source: src, TaskID: task.ID}) {
+			if add(&Asset{Type: "site", Value: line, Source: src, TaskID: task.ID, Links: linkRoot(hostFromValue(line))}) {
 				added++
 			}
 		}
 	}
 
-	// crt.sh returns a JSON array of certificate records.
-	if strings.HasPrefix(strings.ToLower(tool), "curl-crtsh") && strings.HasPrefix(strings.TrimSpace(output), "[") {
-		var records []struct {
-			CommonName string `json:"common_name"`
-			NameValue  string `json:"name_value"`
-		}
-		if err := json.Unmarshal([]byte(output), &records); err == nil {
-			for _, rec := range records {
-				names := append([]string{rec.CommonName}, strings.Split(rec.NameValue, "\n")...)
-				for _, name := range names {
-					name = strings.TrimPrefix(strings.TrimSpace(name), "*.")
-					if hostLineRe.MatchString(name) {
-						if addAssetLocked(st, &Asset{Type: "domain", Value: name, Source: src, TaskID: task.ID}) {
-							added++
+	// crt.sh returns a JSON array of certificate records. A 502/HTML body is
+	// recorded as a limitation instead of being mistaken for empty results.
+	if strings.HasPrefix(low, "curl-crtsh") {
+		trimmed := strings.TrimSpace(output)
+		if strings.HasPrefix(trimmed, "[") {
+			var records []struct {
+				CommonName string `json:"common_name"`
+				NameValue  string `json:"name_value"`
+			}
+			if err := json.Unmarshal([]byte(output), &records); err == nil {
+				for _, rec := range records {
+					names := append([]string{rec.CommonName}, strings.Split(rec.NameValue, "\n")...)
+					for _, name := range names {
+						name = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(name), "."), "*.")
+						if hostLineRe.MatchString(name) {
+							if add(&Asset{Type: "domain", Value: name, Source: src, TaskID: task.ID, Links: linkRoot(name)}) {
+								added++
+							}
 						}
 					}
 				}
 			}
+		} else {
+			ctNonJSON = true
 		}
 	}
 
@@ -350,12 +455,24 @@ func ingestOutput(st *State, task *Task, tool, output string) int {
 	if added == 0 {
 		for _, u := range urlLineRe.FindAllString(output, 100) {
 			u = strings.TrimRight(u, "),]")
-			if addAssetLocked(st, &Asset{Type: "site", Value: u, Source: src, TaskID: task.ID}) {
+			if add(&Asset{Type: "site", Value: u, Source: src, TaskID: task.ID, Links: linkRoot(hostFromValue(u))}) {
 				added++
 			}
 		}
 	}
 
+	if ctNonJSON {
+		task.Notes = append(task.Notes, Note{
+			ID: newID("note"), Author: "tool:" + tool, Kind: "limitation",
+			Body: "crt.sh returned a non-JSON response; no certificate transparency assets were ingested from this run.", At: now(),
+		})
+	}
+	if skipped > 0 {
+		task.Notes = append(task.Notes, Note{
+			ID: newID("note"), Author: "tool:" + tool, Kind: "limitation",
+			Body: fmt.Sprintf("%d discovered asset(s) were skipped because they match program exclusions.", skipped), At: now(),
+		})
+	}
 	summary := strings.TrimSpace(output)
 	if summary == "" {
 		summary = "(no output)"
