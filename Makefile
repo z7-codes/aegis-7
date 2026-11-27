@@ -1,0 +1,31 @@
+.PHONY: build run test docker-up cross clean fmt
+
+BINARY := aegis-7
+VERSION := 1.0.0
+
+build:
+	go build -trimpath -ldflags "-s -w" -o $(BINARY) .
+
+run: build
+	./$(BINARY) -addr 127.0.0.1:8787
+
+test:
+	go vet ./...
+	go test ./...
+
+fmt:
+	gofmt -w *.go
+
+docker-up:
+	docker compose up --build -d
+
+cross:
+	mkdir -p dist
+	GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/$(BINARY)-linux-amd64 .
+	GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o dist/$(BINARY)-linux-arm64 .
+	GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/$(BINARY)-windows-amd64.exe .
+	GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o dist/$(BINARY)-darwin-arm64 .
+
+clean:
+	rm -f $(BINARY) $(BINARY).exe
+	rm -rf dist

@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AEGIS-7 · Operator Console</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">A7</div>
+      <div>
+        <div class="brand-name" id="brandName">AEGIS-7</div>
+        <div class="brand-tag" id="brandTag">Operator Console</div>
+      </div>
+    </div>
+
+    <div class="nav-label">OPERATIONS</div>
+    <nav id="nav">
+      <button class="nav-item active" data-view="overview"><span class="ico">◈</span>Overview</button>
+      <button class="nav-item" data-view="tasks"><span class="ico">▤</span>Tasks<span class="badge" id="badgeTasks">0</span></button>
+      <button class="nav-item" data-view="approvals"><span class="ico">⛨</span>Approvals<span class="badge warn" id="badgeApprovals">0</span></button>
+      <button class="nav-item" data-view="graph"><span class="ico">⌘</span>Asset Graph</button>
+      <button class="nav-item" data-view="traffic"><span class="ico">⇄</span>Traffic</button>
+      <button class="nav-item" data-view="findings"><span class="ico">◆</span>Findings<span class="badge" id="badgeFindings">0</span></button>
+    </nav>
+
+    <div class="nav-label">SYSTEM</div>
+    <nav>
+      <button class="nav-item" data-view="agents"><span class="ico">☷</span>Agents</button>
+      <button class="nav-item" data-view="llm"><span class="ico">✦</span>LLM Config</button>
+      <button class="nav-item" data-view="tools"><span class="ico">⚙</span>Tools Registry</button>
+      <button class="nav-item" data-view="logs"><span class="ico">≡</span>Backend Logs</button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="scope-note">SCOPE LOCK · HITL ONLY</div>
+      <div class="footer-mini" id="footerMini">Built for Z7</div>
+    </div>
+  </aside>
+
+  <main>
+    <header class="topbar">
+      <div>
+        <h1 id="viewTitle">Overview</h1>
+        <p id="viewSub">Live operator situation report</p>
+      </div>
+      <div class="top-actions">
+        <span class="pill ok" id="health">● ONLINE</span>
+        <button class="btn ghost" id="syncBtn">Sync assets</button>
+        <button class="btn primary" id="newTaskBtn">+ New task</button>
+      </div>
+    </header>
+
+    <div class="content" id="content">
+      <!-- OVERVIEW -->
+      <section class="view active" data-view="overview">
+        <div class="stats" id="stats"></div>
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head"><h3>Recent activity</h3><span class="muted">backend log tail</span></div>
+            <div id="activity" class="feed"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>Latest findings</h3><button class="link" data-goto="findings">view all →</button></div>
+            <div id="latestFindings" class="feed"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>Asset topology</h3><span class="muted" id="graphCount">0 nodes</span></div>
+          <div class="graph-wrap compact"><svg id="graphPreview" viewBox="0 0 1000 420" preserveAspectRatio="xMidYMid meet"></svg></div>
+        </div>
+      </section>
+
+      <!-- TASKS -->
+      <section class="view" data-view="tasks">
+        <div class="split">
+          <div class="panel list-panel">
+            <div class="panel-head"><h3>Tasks</h3><span class="muted" id="taskCount">0</span></div>
+            <div id="taskList" class="list"></div>
+          </div>
+          <div class="panel detail-panel" id="taskDetail">
+            <div class="empty">Select a task to open its execution view.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- APPROVALS -->
+      <section class="view" data-view="approvals">
+        <div class="panel">
+          <div class="panel-head"><h3>Human-in-the-loop queue</h3><span class="muted">Nothing executes without an explicit decision</span></div>
+          <div id="approvalList" class="list"></div>
+        </div>
+      </section>
+
+      <!-- GRAPH -->
+      <section class="view" data-view="graph">
+        <div class="panel">
+          <div class="panel-head">
+            <h3>Asset graph</h3>
+            <div class="filters" id="graphFilters"></div>
+          </div>
+          <div class="graph-wrap"><svg id="graphMain" viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet"></svg></div>
+          <div id="graphNodeInfo" class="node-info muted">Click a node to inspect it.</div>
+        </div>
+      </section>
+
+      <!-- TRAFFIC -->
+      <section class="view" data-view="traffic">
+        <div class="split">
+          <div class="panel list-panel">
+            <div class="panel-head"><h3>Captured traffic</h3><span class="muted" id="trafficCount">0 shown</span></div>
+            <div class="search-row"><input id="trafficSearch" placeholder="Search URL, host, body, status…"><button class="btn" id="trafficSearchBtn">Search</button></div>
+            <div id="trafficList" class="list"></div>
+          </div>
+          <div class="panel detail-panel" id="trafficDetail"><div class="empty">Select a request to inspect it.</div></div>
+        </div>
+      </section>
+
+      <!-- FINDINGS -->
+      <section class="view" data-view="findings">
+        <div class="split">
+          <div class="panel list-panel">
+            <div class="panel-head"><h3>Findings</h3><button class="btn small" id="newFindingBtn">+ New finding</button></div>
+            <div id="findingList" class="list"></div>
+          </div>
+          <div class="panel detail-panel" id="findingDetail"><div class="empty">Select a finding to review it.</div></div>
+        </div>
+      </section>
+
+      <!-- AGENTS -->
+      <section class="view" data-view="agents">
+        <div class="panel">
+          <div class="panel-head"><h3>Agent swarm</h3><button class="btn small" id="newAgentBtn">+ Add agent</button></div>
+          <div id="agentGrid" class="cards"></div>
+        </div>
+      </section>
+
+      <!-- LLM -->
+      <section class="view" data-view="llm">
+        <div class="panel form-panel">
+          <div class="panel-head"><h3>Language model configuration</h3><span class="pill ok">OPENCODE · FREE / LIMITLESS</span></div>
+          <div class="form-grid" id="llmForm">
+            <label>Provider<input id="llmProvider"></label>
+            <label>Base URL (optional)<input id="llmBase"></label>
+            <label>Model<input id="llmModel"></label>
+            <label>OpenCode binary<input id="llmBinary"></label>
+            <label>Args (space separated)<input id="llmArgs"></label>
+            <label>API key env var (name only)<input id="llmEnv"></label>
+          </div>
+          <label class="check"><input type="checkbox" id="llmApproval"> Require human approval for every impactful action</label>
+          <div class="form-actions"><button class="btn primary" id="llmSave">Save configuration</button><span class="muted">No API key is stored in AEGIS-7. OpenCode uses its own local auth.</span></div>
+        </div>
+      </section>
+
+      <!-- TOOLS -->
+      <section class="view" data-view="tools">
+        <div class="panel">
+          <div class="panel-head"><h3>Tools registry</h3><button class="btn small" id="refreshToolsBtn">Rescan PATH</button></div>
+          <p class="hint">AEGIS-7 proposes argv arrays from this registry. Any PATH binary can be added. Execution always goes through the approval queue.</p>
+          <div id="toolList" class="list"></div>
+        </div>
+        <div class="panel form-panel">
+          <div class="panel-head"><h3>Register a custom tool</h3></div>
+          <div class="form-grid">
+            <label>Name<input id="toolName" placeholder="mytool"></label>
+            <label>Binary<input id="toolBinary" placeholder="mytool"></label>
+            <label>Category<input id="toolCategory" placeholder="recon"></label>
+            <label>Risk<select id="toolRisk"><option>low</option><option>medium</option><option>high</option></select></label>
+            <label>Timeout (sec)<input id="toolTimeout" type="number" value="120"></label>
+            <label>Args template (space separated, use {domain} {url} {host} {path})<input id="toolArgs" placeholder="-d {domain} -silent"></label>
+          </div>
+          <div class="form-actions"><button class="btn primary" id="toolAddBtn">Add tool</button></div>
+        </div>
+      </section>
+
+      <!-- LOGS -->
+      <section class="view" data-view="logs">
+        <div class="panel">
+          <div class="panel-head"><h3>Backend logs</h3><select id="logLevel"><option value="">ALL</option><option>INFO</option><option>WARN</option><option>ERROR</option></select></div>
+          <div id="logList" class="log-list"></div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="footer" id="footer">Built for Z7 · AEGIS-7 · Authorized use only</footer>
+  </main>
+</div>
+<div id="modalRoot"></div>
+<div id="toast" class="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>

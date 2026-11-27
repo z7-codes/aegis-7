@@ -1,0 +1,13 @@
+services:
+  aegis-7:
+    build: .
+    image: aegis-7:local
+    container_name: aegis-7
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - aegis-data:/data
+    restart: unless-stopped
+
+volumes:
+  aegis-data:

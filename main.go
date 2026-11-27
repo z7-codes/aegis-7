@@ -1,0 +1,82 @@
+package main
+
+import (
+	"embed"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+)
+
+//go:embed static
+var staticFS embed.FS
+
+//go:embed brand.json
+var brandJSON []byte
+
+func loadBrand() Brand {
+	var b Brand
+	if err := json.Unmarshal(brandJSON, &b); err != nil {
+		panic(err)
+	}
+	return b
+}
+
+func staticHandler() http.Handler {
+	sub, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		panic(err)
+	}
+	index, err := fs.ReadFile(sub, "index.html")
+	if err != nil {
+		panic(err)
+	}
+	fileServer := http.FileServer(http.FS(sub))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			_, _ = w.Write(index)
+			return
+		}
+		f, err := sub.Open(strings.TrimPrefix(r.URL.Path, "/"))
+		if err == nil {
+			_ = f.Close()
+			fileServer.ServeHTTP(w, r)
+			return
+		}
+		// SPA fallback.
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(index)
+	})
+}
+
+func main() {
+	addr := flag.String("addr", "127.0.0.1:8787", "listen address")
+	dataPath := flag.String("data", "data/state.json", "state file path")
+	flag.Parse()
+
+	brand := loadBrand()
+	store, err := NewStore(*dataPath, brand, defaultTools())
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "AEGIS-7 failed to open state: %v\n", err)
+		os.Exit(1)
+	}
+	found := detectTools(store.data.Tools)
+	store.Log("INFO", "core", fmt.Sprintf("%s %s ready; %d/%d registry tools detected on PATH", brand.Name, brand.Version, found, len(store.data.Tools)))
+
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           newServer(store, staticHandler()),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	fmt.Printf("  █████  AEGIS-7 %s\n  █     %s\n  █     %s\n", brand.Version, brand.Tagline, brand.Footer)
+	fmt.Printf("  Console: http://%s\n  State:   %s\n", *addr, *dataPath)
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		fmt.Fprintf(os.Stderr, "server error: %v\n", err)
+		os.Exit(1)
+	}
+}

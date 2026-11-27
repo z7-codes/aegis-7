@@ -1,0 +1,15 @@
+{
+  "source": "example-import",
+  "taskId": "",
+  "domains": ["example.test", "api.example.test"],
+  "ips": ["127.0.0.1"],
+  "ports": [
+    {"host": "example.test", "port": "443", "protocol": "tcp"},
+    {"host": "127.0.0.1", "port": "8080", "protocol": "tcp"}
+  ],
+  "sites": ["https://example.test", "https://api.example.test"],
+  "endpoints": [
+    {"url": "https://example.test/login", "method": "GET"},
+    {"url": "https://api.example.test/v1/users", "method": "GET"}
+  ]
+}

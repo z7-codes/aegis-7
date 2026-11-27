@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>AEGIS-7</title>
+<style>
+ body{width:270px;background:#0a0e14;color:#dbe6f2;font:12px system-ui,sans-serif;padding:14px}
+ h2{font:700 14px monospace;color:#3ddc97;letter-spacing:1px;margin:0 0 3px}
+ p{color:#73879d;font-size:11px;margin:0 0 12px}
+ label{display:block;color:#73879d;font-size:10px;margin:9px 0 4px}
+ input{width:100%;box-sizing:border-box;background:#0b121a;border:1px solid #1e2a38;border-radius:5px;padding:7px;color:#dbe6f2;font:11px monospace}
+ button{width:100%;margin-top:12px;background:#3ddc97;color:#05120c;border:0;border-radius:5px;padding:9px;font-weight:700;cursor:pointer}
+ .row{display:flex;gap:8px;align-items:center;margin-top:10px}
+ .row label{margin:0;flex:1;color:#b9c9d9}
+ #save{width:auto;margin:0;background:#182331;color:#dbe6f2;border:1px solid #263548;font-weight:400;padding:6px 10px}
+</style></head>
+<body>
+ <h2>AEGIS-7 CAPTURE</h2>
+ <p>Configure your local operator console, then open DevTools → AEGIS-7 panel.</p>
+ <label>Console URL</label><input id="base">
+ <label>Task ID (optional)</label><input id="task">
+ <div class="row"><label><input type="checkbox" id="enabled" style="width:auto;margin-right:6px"> Capture enabled</label><button id="save">Save</button></div>
+ <button id="open">Open console</button>
+ <script src="popup.js"></script>
+</body></html>

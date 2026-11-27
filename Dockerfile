@@ -1,0 +1,18 @@
+FROM golang:1.27-alpine AS build
+WORKDIR /src
+COPY go.mod ./
+COPY *.go ./
+COPY static ./static
+COPY brand.json tools.json ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o /aegis-7 .
+
+FROM alpine:3.22
+RUN apk add --no-cache ca-certificates bash \
+    && adduser -D -h /home/aegis aegis
+COPY --from=build /aegis-7 /usr/local/bin/aegis-7
+RUN mkdir -p /data && chown -R aegis:aegis /data
+USER aegis
+WORKDIR /home/aegis
+EXPOSE 8787
+VOLUME ["/data"]
+CMD ["aegis-7", "-addr", ":8787", "-data", "/data/state.json"]

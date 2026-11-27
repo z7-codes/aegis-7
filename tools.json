@@ -1,0 +1,19 @@
+[
+  {"name":"subfinder","binary":"subfinder","category":"recon","risk":"low","needsApproval":false,"timeoutSec":180,"argsTemplate":["-d","{domain}","-silent"],"description":"Passive subdomain discovery","enabled":true},
+  {"name":"dnsx","binary":"dnsx","category":"recon","risk":"low","needsApproval":false,"timeoutSec":120,"argsTemplate":["-d","{domain}","-silent"],"description":"DNS resolution / filtering","enabled":true},
+  {"name":"dig","binary":"dig","category":"recon","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["+short","{domain}"],"description":"DNS lookups","enabled":true},
+  {"name":"curl-crtsh","binary":"curl","category":"recon","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["-sS","https://crt.sh/?q=%25.{domain}&output=json"],"description":"Certificate transparency (passive)","enabled":true},
+  {"name":"httpx","binary":"httpx","category":"surface","risk":"low","needsApproval":false,"timeoutSec":180,"argsTemplate":["-u","{url}","-status-code","-title","-silent"],"description":"HTTP status / title probing","enabled":true},
+  {"name":"ffuf","binary":"ffuf","category":"content","risk":"medium","needsApproval":true,"timeoutSec":180,"argsTemplate":["-u","{url}/FUZZ","-w","{wordlist}","-silent","-rate","10"],"description":"Low-rate content discovery","enabled":true},
+  {"name":"feroxbuster","binary":"feroxbuster","category":"content","risk":"medium","needsApproval":true,"timeoutSec":180,"argsTemplate":["-u","{url}","--silent","--rate","10"],"description":"Content discovery","enabled":true},
+  {"name":"nuclei","binary":"nuclei","category":"surface","risk":"medium","needsApproval":true,"timeoutSec":240,"argsTemplate":["-u","{url}","-silent","-rate-limit","5"],"description":"Template-based checks (low rate)","enabled":true},
+  {"name":"nmap-lab","binary":"nmap","category":"network","risk":"high","needsApproval":true,"timeoutSec":300,"argsTemplate":["-sS","-sV","--top-ports","100","{host}"],"description":"Lab-only non-disruptive port scan","enabled":true},
+  {"name":"curl","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","{url}"],"description":"Read-only HTTP request","enabled":true},
+  {"name":"jq","binary":"jq","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["."],"description":"JSON processing helper","enabled":true},
+  {"name":"python3","binary":"python3","category":"web","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["-c","print(1)"],"description":"Local helper scripts","enabled":true},
+  {"name":"semgrep","binary":"semgrep","category":"source","risk":"low","needsApproval":false,"timeoutSec":300,"argsTemplate":["scan","--config","p/ci","{path}"],"description":"White-box static analysis","enabled":true},
+  {"name":"trufflehog","binary":"trufflehog","category":"source","risk":"low","needsApproval":false,"timeoutSec":300,"argsTemplate":["filesystem","{path}","--only-verified"],"description":"Verified secret detection in source","enabled":true},
+  {"name":"git","binary":"git","category":"source","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["status","--short"],"description":"Repository inspection","enabled":true},
+  {"name":"whoami","binary":"whoami","category":"system","risk":"low","needsApproval":false,"timeoutSec":10,"argsTemplate":[],"description":"Local environment check","enabled":true},
+  {"name":"uname","binary":"uname","category":"system","risk":"low","needsApproval":false,"timeoutSec":10,"argsTemplate":["-a"],"description":"Local environment check","enabled":true}
+]

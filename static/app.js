@@ -1,0 +1,571 @@
+/* AEGIS-7 operator console — vanilla JS, no build step. */
+const $ = (s, root = document) => root.querySelector(s);
+const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const time = v => v ? String(v).replace('T',' ').replace('Z','') : '—';
+const short = (v, n = 90) => { const s = String(v ?? ''); return s.length > n ? s.slice(0, n) + '…' : s; };
+
+let S = { meta:{brand:{}}, tasks:[], findings:[], assets:[], traffic:[], agents:[], logs:[], tools:[], approvals:[] };
+let view = 'overview', selTask = null, selFinding = null, selTraffic = null, taskTab = 'notes';
+let hiddenTypes = new Set();
+
+async function api(path, method = 'GET', body) {
+  const opt = { method, headers: {} };
+  if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
+  const res = await fetch(path, opt);
+  const txt = await res.text();
+  let data;
+  try { data = txt ? JSON.parse(txt) : null; } catch { data = txt; }
+  if (!res.ok) throw new Error(data?.error || `${res.status} ${res.statusText}`);
+  return data;
+}
+
+function toast(msg, bad = false) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.style.borderColor = bad ? 'var(--danger)' : 'var(--accent)';
+  el.style.color = bad ? 'var(--danger)' : 'var(--accent)';
+  el.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function modal(title, bodyHTML, footHTML = '') {
+  $('#modalRoot').innerHTML = `<div class="modal-back"><div class="modal">
+    <div class="modal-head"><h3>${esc(title)}</h3><button class="btn small" id="modalX">✕</button></div>
+    <div class="modal-body">${bodyHTML}</div>
+    ${footHTML ? `<div class="modal-foot">${footHTML}</div>` : ''}
+  </div></div>`;
+  $('#modalX').onclick = closeModal;
+  $('.modal-back').onclick = e => { if (e.target === $('.modal-back')) closeModal(); };
+  return $('#modalRoot');
+}
+function closeModal() { $('#modalRoot').innerHTML = ''; }
+
+const VIEWS = {
+  overview: ['Overview', 'Live operator situation report'],
+  tasks: ['Tasks', 'Execution views · sessions · tool calls · notes · approvals'],
+  approvals: ['Approvals', 'Human-in-the-loop decisions — nothing executes without you'],
+  graph: ['Asset Graph', 'Domains · IPs · ports · sites · endpoints and their links'],
+  traffic: ['Captured Traffic', 'Browser extension evidence, searchable'],
+  findings: ['Findings', 'Human-validated reports with local fingerprint checks'],
+  agents: ['Agents', 'Multi-agent swarm — every power, one cockpit'],
+  llm: ['LLM Config', 'OpenCode · free / limitless · no paid AI dependency'],
+  tools: ['Tools Registry', 'Any Linux PATH binary can be proposed and approved'],
+  logs: ['Backend Logs', 'Structured activity from the local Go backend'],
+};
+
+function setView(v) {
+  view = v;
+  $$('.view').forEach(el => el.classList.toggle('active', el.dataset.view === v));
+  $$('.nav-item').forEach(el => el.classList.toggle('active', el.dataset.view === v));
+  $('#viewTitle').textContent = VIEWS[v][0];
+  $('#viewSub').textContent = VIEWS[v][1];
+  render();
+}
+
+async function load() {
+  try {
+    S = await api('/api/state');
+    S.approvals = (S.tasks || []).flatMap(t => (t.approvals || []).map(a => ({...a, taskTitle: t.title})));
+    render();
+    $('#health').textContent = '● ONLINE';
+  } catch (e) {
+    $('#health').textContent = '● OFFLINE';
+    toast('Cannot reach backend: ' + e.message, true);
+  }
+}
+
+function brandSetup() {
+  const b = S.meta?.brand || {};
+  document.title = `${b.name || 'AEGIS-7'} · Operator Console`;
+  $('#brandName').textContent = b.name || 'AEGIS-7';
+  $('#brandTag').textContent = b.footer || 'Built for Z7';
+  $('#footerMini').textContent = b.footer || 'Built for Z7';
+  $('#footer').textContent = `${b.footer || 'Built for Z7'} · ${b.name || 'AEGIS-7'} · Authorized use only`;
+}
+
+function render() {
+  brandSetup();
+  pending();
+  if (view === 'overview') renderOverview();
+  if (view === 'tasks') renderTasks();
+  if (view === 'approvals') renderApprovals();
+  if (view === 'graph') renderGraph('graphMain', false);
+  if (view === 'traffic') renderTraffic();
+  if (view === 'findings') renderFindings();
+  if (view === 'agents') renderAgents();
+  if (view === 'llm') renderLLM();
+  if (view === 'tools') renderTools();
+  if (view === 'logs') renderLogs();
+}
+
+function pending() {
+  $('#badgeTasks').textContent = (S.tasks || []).filter(t => ['planned','running','awaiting_approval','approved'].includes(t.status)).length;
+  $('#badgeApprovals').textContent = (S.approvals || []).filter(a => a.status === 'pending').length;
+  $('#badgeFindings').textContent = (S.findings || []).length;
+}
+
+function tag(text, cls = '') { return `<span class="tag ${cls}">${esc(text)}</span>`; }
+
+/* ---------------- OVERVIEW ---------------- */
+function renderOverview() {
+  const tasks = S.tasks || [], findings = S.findings || [], assets = S.assets || [], traffic = S.traffic || [], logs = S.logs || [];
+  const stats = [
+    ['Active tasks', tasks.filter(t => ['planned','running','awaiting_approval','approved'].includes(t.status)).length, 'across all phases', 'hl'],
+    ['Pending approvals', (S.approvals||[]).filter(a => a.status === 'pending').length, 'HITL queue', 'warn'],
+    ['Findings', findings.length, `${findings.filter(f=>f.validatedBy==='human').length} human validated`, ''],
+    ['Assets', assets.length, `${new Set(assets.map(a=>a.type)).size} types`, ''],
+    ['Traffic items', traffic.length, 'extension captures', ''],
+    ['Tokens in / out', `${tasks.reduce((a,t)=>a+(t.tokensIn||0),0)}/${tasks.reduce((a,t)=>a+(t.tokensOut||0),0)}`, 'reported by agents', ''],
+  ];
+  $('#stats').innerHTML = stats.map(s => `<div class="stat ${s[3]}"><div class="label">${esc(s[0])}</div><div class="value">${esc(s[1])}</div><div class="sub">${esc(s[2])}</div></div>`).join('');
+
+  $('#activity').innerHTML = logs.slice(-9).reverse().map(l => `<div class="row">
+    <div class="r1"><span class="title" style="font-size:12px">${esc(short(l.message, 110))}</span>${tag(l.level, l.level.toLowerCase())}</div>
+    <div class="meta"><span>${esc(l.component)}</span><span>${time(l.at)}</span></div></div>`).join('') || '<div class="empty">No activity yet.</div>';
+
+  $('#latestFindings').innerHTML = findings.slice(-6).reverse().map(f => `<div class="row" data-goto="findings">
+    <div class="r1"><span class="title">${esc(f.title)}</span>${tag(f.status, f.status==='validated'?'ok':'')}</div>
+    <div class="meta"><span>${esc(short(f.asset,60))}</span><span>${esc(f.severity)}</span></div></div>`).join('') || '<div class="empty">No findings yet.</div>';
+  $$('#latestFindings [data-goto]').forEach(el => el.onclick = () => setView(el.dataset.goto));
+
+  $('#graphCount').textContent = `${(S.assets||[]).length} nodes`;
+  renderGraph('graphPreview', true);
+}
+
+/* ---------------- GRAPH ---------------- */
+const TYPE_COLORS = { domain:'#3ddc97', ip:'#38bdf8', port:'#f5b642', site:'#a78bfa', endpoint:'#ff8fab' };
+function renderGraph(svgId, compact) {
+  const svg = $('#' + svgId);
+  if (!svg) return;
+  const all = S.assets || [];
+  const types = [...new Set(all.map(a => a.type))];
+  const H = compact ? 420 : 620, W = 1000;
+  const visible = all.filter(a => !hiddenTypes.has(a.type));
+  const byType = {};
+  types.forEach(t => byType[t] = visible.filter(a => a.type === t));
+  const activeTypes = types.filter(t => byType[t].length);
+  const pos = {};
+  activeTypes.forEach((t, ti) => {
+    const x = 100 + ti * (800 / Math.max(1, activeTypes.length - 1 || 1));
+    byType[t].forEach((a, i) => {
+      const n = byType[t].length;
+      pos[a.id] = { x, y: 55 + (i + 0.5) * ((H - 110) / Math.max(1, n)) };
+    });
+  });
+  let out = '<defs><pattern id="dots" width="26" height="26" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r="1" fill="#1a2735"/></pattern></defs>';
+  out += `<rect width="${W}" height="${H}" fill="url(#dots)" opacity=".5"/>`;
+  if (!visible.length) out += `<text x="${W/2}" y="${H/2}" fill="#73879d" text-anchor="middle" font-size="14">No assets. Use “Sync assets” or run a recon tool.</text>`;
+
+  visible.forEach(a => {
+    (a.links || []).forEach(link => {
+      const target = visible.find(b => b.value === link || b.label === link);
+      if (!target || !pos[a.id] || !pos[target.id]) return;
+      out += `<path class="edge" d="M ${pos[a.id].x} ${pos[a.id].y} C ${(pos[a.id].x+pos[target.id].x)/2} ${pos[a.id].y}, ${(pos[a.id].x+pos[target.id].x)/2} ${pos[target.id].y}, ${pos[target.id].x} ${pos[target.id].y}"/>`;
+    });
+  });
+  activeTypes.forEach((t, ti) => {
+    const x = 100 + ti * (800 / Math.max(1, activeTypes.length - 1 || 1));
+    out += `<text x="${x}" y="26" fill="${TYPE_COLORS[t]||'#8ea2b7'}" font-size="11" font-family="monospace" text-anchor="middle">${esc(t.toUpperCase())}</text>`;
+  });
+  visible.forEach(a => {
+    const p = pos[a.id]; if (!p) return;
+    const c = TYPE_COLORS[a.type] || '#8ea2b7';
+    out += `<g class="node" data-id="${esc(a.id)}" style="color:${c}">
+      <circle cx="${p.x}" cy="${p.y}" r="6" fill="#0d141d" stroke="${c}"/>
+      <text x="${p.x+11}" y="${p.y+3}">${esc(short(a.label || a.value, compact?26:38))}</text></g>`;
+  });
+  svg.innerHTML = out;
+  $$('.node', svg).forEach(n => n.onclick = () => {
+    const a = all.find(x => x.id === n.dataset.id);
+    if (a && $('#graphNodeInfo')) $('#graphNodeInfo').innerHTML = `<span style="color:${TYPE_COLORS[a.type]}">● ${esc(a.type)}</span> &nbsp; <b>${esc(a.value)}</b> &nbsp; <span class="muted">source: ${esc(a.source||'—')} · links: ${esc((a.links||[]).join(', ')||'none')}</span>`;
+  });
+
+  const filters = $('#graphFilters');
+  if (filters && !compact) {
+    filters.innerHTML = types.map(t => `<button class="chip ${hiddenTypes.has(t)?'':'on'}" data-type="${esc(t)}">${esc(t)}</button>`).join('');
+    $$('.chip', filters).forEach(chip => chip.onclick = () => {
+      const t = chip.dataset.type;
+      if (hiddenTypes.has(t)) hiddenTypes.delete(t); else hiddenTypes.add(t);
+      renderGraph('graphMain', false);
+    });
+  }
+}
+
+/* ---------------- TASKS ---------------- */
+function renderTasks() {
+  const tasks = S.tasks || [];
+  $('#taskCount').textContent = `${tasks.length} tasks`;
+  $('#taskList').innerHTML = tasks.slice().reverse().map(t => `<div class="row ${selTask===t.id?'selected':''}" data-id="${esc(t.id)}">
+    <div class="r1"><span class="title">${esc(t.title)}</span>${tag(t.status, t.status==='awaiting_approval'?'warn':t.status==='running'?'info':'')}</div>
+    <div class="meta"><span>${esc(short(t.target,44))}</span><span>${esc(t.phase)}</span><span>${time(t.updatedAt)}</span></div></div>`).join('') || '<div class="empty">No tasks yet. Create one.</div>';
+  $$('#taskList .row').forEach(r => r.onclick = () => { selTask = r.dataset.id; renderTasks(); });
+  if (!selTask || !tasks.find(t => t.id === selTask)) { $('#taskDetail').innerHTML = '<div class="empty">Select a task to open its execution view.</div>'; return; }
+  renderTaskDetail(tasks.find(t => t.id === selTask));
+}
+
+function renderTaskDetail(t) {
+  const box = $('#taskDetail');
+  const calls = t.toolCalls || [], notes = t.notes || [], approvals = t.approvals || [], sessions = t.sessions || [];
+  box.innerHTML = `<div class="detail-head">
+      <div class="r1"><h2>${esc(t.title)}</h2>${tag(t.status, t.status==='awaiting_approval'?'warn':'')}</div>
+      <div class="meta"><span>target: <b>${esc(t.target)}</b></span><span>phase: ${esc(t.phase)}</span><span>agent: ${esc(t.agentId||'none')}</span><span>tokens: ${t.tokensIn||0}/${t.tokensOut||0}</span></div>
+      <div class="scope-line">SCOPE: ${esc((t.scope||[]).join(' · '))}</div>
+      <div class="actions">
+        ${['discover','enumerate','validate','report'].map(p => `<button class="btn small ${t.phase===p?'ok':''}" data-phase="${p}">${p}</button>`).join('')}
+        <button class="btn small" id="noteBtn">+ Note</button>
+        <button class="btn small" id="proposeBtn">Propose command</button>
+        <button class="btn small" id="approvalBtn">Request approval</button>
+        <button class="btn small" id="closeSessionBtn">Close session</button>
+      </div>
+    </div>
+    <div class="tabs">
+      ${[['notes','Notes'],['calls','Tool calls'],['approvals','Approvals'],['sessions','Sessions'],['findings','Findings']].map(([k,l]) => `<button class="tab ${taskTab===k?'active':''}" data-tab="${k}">${l} <span class="muted">${({notes:notes.length,calls:calls.length,approvals:approvals.length,sessions:sessions.length,findings:(t.findings||[]).length})[k]}</span></button>`).join('')}
+    </div><div class="tab-body" id="taskTabBody"></div>`;
+
+  $$('[data-phase]', box).forEach(b => b.onclick = async () => {
+    try { await api('/api/tasks/' + t.id, 'PATCH', { phase: b.dataset.phase }); toast('Phase → ' + b.dataset.phase); load(); } catch(e) { toast(e.message, true); }
+  });
+  $('#closeSessionBtn').onclick = async () => {
+    try { await api('/api/tasks/' + t.id + '/notes', 'POST', {author:'operator', kind:'research', body:'Session closed by operator.'}); toast('Session closed'); load(); } catch(e){ toast(e.message,true); }
+  };
+  $('#noteBtn').onclick = () => noteModal(t.id);
+  $('#proposeBtn').onclick = () => proposeModal(t);
+  $('#approvalBtn').onclick = () => approvalModal(t.id);
+  $$('.tab', box).forEach(b => b.onclick = () => { taskTab = b.dataset.tab; renderTaskDetail(t); });
+
+  const body = $('#taskTabBody');
+  if (taskTab === 'notes') {
+    body.innerHTML = notes.slice().reverse().map(n => `<div class="note"><div class="nhead"><span>${esc(n.kind)} · ${esc(n.author)}</span><span>${time(n.at)}</span></div><div class="nbody">${esc(n.body)}</div></div>`).join('') || '<div class="empty">No notes recorded.</div>';
+  } else if (taskTab === 'calls') {
+    body.innerHTML = calls.slice().reverse().map(c => `<div class="note" style="border-color:${c.risk==='high'?'var(--danger)':c.risk==='medium'?'var(--warn)':'var(--accent)'}">
+      <div class="nhead"><span>${esc(c.tool)} · ${tag(c.status, c.status==='done'?'ok':c.status==='proposed'?'warn':'')} ${tag(c.risk,c.risk)}</span><span>${time(c.at)} ${c.durationMs?`· ${c.durationMs}ms`:''}</span></div>
+      <pre class="code">$ ${esc(c.command)}</pre>
+      ${c.rationale?`<div class="nbody" style="margin-top:7px">why: ${esc(c.rationale)}</div>`:''}
+      ${c.result?`<pre class="code" style="margin-top:7px">${esc(short(c.result,1500))}</pre>`:''}
+      <div class="actions">${c.status==='proposed'?`<button class="btn small" data-decide="${esc(c.approvalId)}" data-choice="approve">Approve & run</button><button class="btn small danger" data-decide="${esc(c.approvalId)}" data-choice="reject">Reject</button>`:''}</div>
+    </div>`).join('') || '<div class="empty">No tool calls. Propose one — it will wait for approval.</div>';
+    $$('[data-decide]', body).forEach(b => b.onclick = () => decide(b.dataset.decide, b.dataset.choice));
+  } else if (taskTab === 'approvals') {
+    body.innerHTML = approvals.slice().reverse().map(a => `<div class="note" style="border-color:${a.status==='approved'?'var(--accent)':a.status==='rejected'?'var(--danger)':'var(--warn)'}">
+      <div class="nhead"><span>${esc(a.title)} · ${esc(a.status)}</span><span>${time(a.requestedAt)}</span></div>
+      <pre class="code">${esc(a.action)}</pre>
+      <div class="nbody">${esc(a.rationale||'')}</div>
+      <div class="actions">${a.status==='pending'?`<button class="btn small ok" data-decide="${esc(a.id)}" data-choice="approve">Approve</button><button class="btn small danger" data-decide="${esc(a.id)}" data-choice="reject">Reject</button>`:`<span class="muted">decided by ${esc(a.decidedBy||'—')} ${esc(a.decisionNote?'· '+a.decisionNote:'')}</span>`}</div>
+    </div>`).join('') || '<div class="empty">No approvals recorded.</div>';
+    $$('[data-decide]', body).forEach(b => b.onclick = () => decide(b.dataset.decide, b.dataset.choice));
+  } else if (taskTab === 'sessions') {
+    body.innerHTML = sessions.map(s => `<div class="note"><div class="nhead"><span>${esc(s.summary||'session')} · ${esc(s.active?'ACTIVE':'closed')}</span><span>${time(s.startedAt)} → ${time(s.endedAt)}</span></div><div class="nbody">${esc(s.id)}</div></div>`).join('');
+  } else {
+    const fs = (S.findings||[]).filter(f => (t.findings||[]).includes(f.id));
+    body.innerHTML = fs.map(f => `<div class="row" data-finding="${esc(f.id)}"><div class="r1"><span class="title">${esc(f.title)}</span>${tag(f.status)}</div><div class="meta">${esc(f.severity)} · ${esc(short(f.asset,60))}</div></div>`).join('') || '<div class="empty">No findings linked to this task.</div>';
+    $$('[data-finding]', body).forEach(el => el.onclick = () => { selFinding = el.dataset.finding; setView('findings'); });
+  }
+}
+
+function noteModal(taskId) {
+  modal('Add research note', `<div class="form-grid">
+    <label>Kind<select id="nKind"><option>research</option><option>hypothesis</option><option>observation</option><option>limitation</option></select></label>
+    <label>Author<input id="nAuthor" value="operator"></label>
+    <label style="grid-column:1/-1">Body<textarea id="nBody" placeholder="Observed facts vs inference…"></textarea></label></div>`,
+    `<button class="btn" id="nCancel">Cancel</button><button class="btn primary" id="nSave">Add note</button>`);
+  $('#nCancel').onclick = closeModal;
+  $('#nSave').onclick = async () => {
+    try { await api('/api/tasks/'+taskId+'/notes','POST',{kind:$('#nKind').value,author:$('#nAuthor').value,body:$('#nBody').value}); closeModal(); toast('Note added'); load(); } catch(e){ toast(e.message,true); }
+  };
+}
+
+function proposeModal(task) {
+  const tools = (S.tools||[]).filter(t=>t.enabled!==false);
+  modal('Propose a command — approval required', `<p class="hint">Nothing is executed here. AEGIS-7 builds an argv array, checks scope and forbidden patterns, then queues a human decision.</p>
+    <div class="form-grid">
+      <label>Tool<select id="pTool">${tools.map(t=>`<option value="${esc(t.name)}">${esc(t.name)} · ${esc(t.category)} · ${esc(t.risk)} ${t.detected?'':'[not installed]'}</option>`).join('')}</select></label>
+      <label>Domain (in scope)<input id="pDomain" placeholder="${esc((task.scope||[])[0]||'')}"></label>
+      <label>URL<input id="pUrl" placeholder="https://…"></label>
+      <label>Host<input id="pHost"></label>
+      <label>Path (local source)<input id="pPath"></label>
+      <label>Wordlist<input id="pWord"></label>
+      <label style="grid-column:1/-1">Rationale<textarea id="pWhy" placeholder="Why is this low-impact and in scope?"></textarea></label>
+    </div>`, `<button class="btn" id="pCancel">Cancel</button><button class="btn primary" id="pSave">Queue proposal</button>`);
+  $('#pCancel').onclick = closeModal;
+  $('#pSave').onclick = async () => {
+    const params = {};
+    [['domain','pDomain'],['url','pUrl'],['host','pHost'],['path','pPath'],['wordlist','pWord']].forEach(([k,id]) => { if ($('#'+id).value.trim()) params[k] = $('#'+id).value.trim(); });
+    try { await api('/api/tools/propose','POST',{taskId:task.id,tool:$('#pTool').value,params,rationale:$('#pWhy').value}); closeModal(); toast('Proposal queued for approval'); load(); } catch(e){ toast(e.message,true); }
+  };
+}
+
+function approvalModal(taskId) {
+  modal('Request human approval', `<div class="form-grid">
+    <label>Title<input id="aTitle" value="Manual action"></label>
+    <label>Risk<select id="aRisk"><option>low</option><option>medium</option><option>high</option></select></label>
+    <label style="grid-column:1/-1">Exact action<input id="aAction" placeholder="What will be done, to which asset?"></label>
+    <label style="grid-column:1/-1">Rationale<textarea id="aWhy"></textarea></label></div>`,
+    `<button class="btn" id="aCancel">Cancel</button><button class="btn primary" id="aSave">Request approval</button>`);
+  $('#aCancel').onclick = closeModal;
+  $('#aSave').onclick = async () => {
+    try { await api('/api/tasks/'+taskId+'/approvals','POST',{title:$('#aTitle').value,action:$('#aAction').value,risk:$('#aRisk').value,rationale:$('#aWhy').value}); closeModal(); toast('Approval requested'); load(); } catch(e){ toast(e.message,true); }
+  };
+}
+
+function decide(id, choice) {
+  modal((choice==='approve'?'Approve':'Reject') + ' this action', `<p class="hint">${choice==='approve'?'You are authorizing exactly this recorded action.':'This action will be blocked and recorded as rejected.'}</p>
+    <div class="form-grid"><label>Decided by<input id="dBy" value="operator"></label><label style="grid-column:1/-1">Note<textarea id="dNote"></textarea></label></div>`,
+    `<button class="btn" id="dCancel">Cancel</button><button class="btn ${choice==='approve'?'ok':'danger'}" id="dGo">Confirm ${choice}</button>`);
+  $('#dCancel').onclick = closeModal;
+  $('#dGo').onclick = async () => {
+    try {
+      await api('/api/approvals/'+id+'/decide','POST',{decision:choice,decidedBy:$('#dBy').value,note:$('#dNote').value});
+      closeModal(); toast('Decision recorded: '+choice); load();
+      if (choice==='approve') {
+        const a = (S.approvals||[]).find(x=>x.id===id);
+        if (a && $('#taskTabBody')) { /* keep queue view fresh */ }
+      }
+    } catch(e){ toast(e.message,true); }
+  };
+}
+
+/* ---------------- APPROVALS ---------------- */
+function renderApprovals() {
+  const pendingA = (S.approvals||[]).filter(a=>a.status==='pending');
+  $('#approvalList').innerHTML = (S.approvals||[]).slice().reverse().map(a => `<div class="row">
+    <div class="r1"><span class="title">${esc(a.title)} · ${esc(a.taskTitle||'')}</span>${tag(a.status,a.status==='approved'?'ok':a.status==='pending'?'warn':'')}</div>
+    <pre class="code" style="margin-top:8px">${esc(a.action)}</pre>
+    <div class="meta"><span>risk: ${esc(a.risk||'—')}</span><span>by ${esc(a.requestedBy||'—')}</span><span>${time(a.requestedAt)}</span></div>
+    ${a.status==='pending'?`<div class="actions"><button class="btn small ok" data-decide="${esc(a.id)}" data-choice="approve">Approve</button><button class="btn small danger" data-decide="${esc(a.id)}" data-choice="reject">Reject</button></div>`:`<div class="meta">decided by ${esc(a.decidedBy||'—')}</div>`}
+  </div>`).join('') || '<div class="empty">Queue empty. Proposals and impactful actions land here.</div>';
+  $$('#approvalList [data-decide]').forEach(b => b.onclick = () => decide(b.dataset.decide, b.dataset.choice));
+}
+
+/* ---------------- TRAFFIC ---------------- */
+async function loadTraffic(q = '') {
+  try {
+    const data = await api('/api/traffic/search?q=' + encodeURIComponent(q) + '&limit=200');
+    S.filteredTraffic = data;
+    $('#trafficCount').textContent = `${data.length} shown`;
+    $('#trafficList').innerHTML = data.map(e => `<div class="row ${selTraffic===e.id?'selected':''}" data-id="${esc(e.id)}">
+      <div class="r1"><span class="title">${tag(e.method,'info')} ${esc(short(e.url,52))}</span>${tag(String(e.status), e.status>=400?'high':'low')}</div>
+      <div class="meta"><span>${esc(e.host)}</span><span>${time(e.at)}</span><span>${esc(e.source)}</span></div></div>`).join('') || '<div class="empty">No traffic captured. Load the MV3 extension on an authenticated target.</div>';
+    $$('#trafficList .row').forEach(r => r.onclick = () => { selTraffic = r.dataset.id; renderTraffic(); });
+  } catch(e) { toast(e.message, true); }
+}
+function renderTraffic() {
+  if ($('#trafficSearch').value === '') { /* keep user typing intact */ }
+  loadTraffic($('#trafficSearch').value);
+  const e = (S.filteredTraffic||[]).find(x=>x.id===selTraffic);
+  if (!e) { $('#trafficDetail').innerHTML = '<div class="empty">Select a request to inspect it.</div>'; return; }
+  const headers = o => Object.entries(o||{}).map(([k,v])=>`${esc(k)}: ${esc(v)}`).join('\n');
+  $('#trafficDetail').innerHTML = `<div class="detail-head"><h2>${esc(e.method)} ${esc(short(e.url,90))}</h2>
+    <div class="meta"><span>status ${esc(e.status)}</span><span>${esc(e.host)}</span><span>${time(e.at)}</span></div></div>
+    <div class="detail-body">
+      <h4>Request headers</h4><pre class="code">${headers(e.requestHeaders)||'(none)'}</pre>
+      <h4>Request body</h4><pre class="code">${esc(e.requestBody)||'(empty)'}</pre>
+      <h4>Response headers</h4><pre class="code">${headers(e.responseHeaders)||'(none)'}</pre>
+      <h4>Response body</h4><pre class="code">${esc(e.responseBody)||'(empty)'}</pre>
+    </div>`;
+}
+
+/* ---------------- FINDINGS ---------------- */
+function renderFindings() {
+  const fs = S.findings || [];
+  $('#findingList').innerHTML = fs.slice().reverse().map(f => `<div class="row ${selFinding===f.id?'selected':''}" data-id="${esc(f.id)}">
+    <div class="r1"><span class="title">${esc(f.title)}</span>${tag(f.status,f.status==='validated'?'ok':f.status==='ready'?'info':'')}</div>
+    <div class="meta"><span>${esc(f.severity)}</span><span>${esc(f.validatedBy)}</span>${f.duplicateLocal?tag('LOCAL DUP','high'):''}</div></div>`).join('') || '<div class="empty">No findings yet.</div>';
+  $$('#findingList .row').forEach(r => r.onclick = () => { selFinding = r.dataset.id; renderFindings(); });
+  const f = fs.find(x=>x.id===selFinding);
+  if (!f) { $('#findingDetail').innerHTML = '<div class="empty">Select a finding to review it.</div>'; return; }
+  const field = (label, val) => `<div class="field"><div class="muted">${label}</div><div class="nbody" style="white-space:pre-wrap">${esc(val)||'—'}</div></div>`;
+  $('#findingDetail').innerHTML = `<div class="detail-head"><h2>${esc(f.title)}</h2>
+    <div class="meta"><span>${tag(f.severity,f.severity==='high'||f.severity==='critical'?'high':'')}</span><span>status ${esc(f.status)}</span><span>validatedBy: <b>${esc(f.validatedBy)}</b></span></div>
+    <div class="actions">
+      <button class="btn small ok" id="fValidate">Mark human-validated</button>
+      <button class="btn small" id="fReady">Mark ready</button>
+      <button class="btn small" id="fEdit">Edit</button>
+      <button class="btn small primary" id="fReport">Generate report</button>
+      <button class="btn small" id="fLink">Link traffic evidence</button>
+    </div></div>
+    <div class="detail-body">
+      ${field('Asset',f.asset)}${field('CVSS',f.cvss)}${field('Summary',f.summary)}
+      ${field('Steps',f.steps)}${field('Minimal PoC',f.poc)}${field('Impact',f.impact)}${field('Remediation',f.remediation)}
+      ${field('Scope compliance',f.scopeCompliance)}${field('Originality',f.originality)}
+      <div class="scope-line">fingerprint: ${esc(f.fingerprint||'—')} · localDuplicate: ${f.duplicateLocal?'YES':'no'}</div>
+    </div>`;
+  $('#fValidate').onclick = async () => { try { await api('/api/findings/'+f.id,'PATCH',{validatedBy:'human',status:'validated'}); toast('Validated by human'); load(); } catch(e){toast(e.message,true);} };
+  $('#fReady').onclick = async () => { try { await api('/api/findings/'+f.id,'PATCH',{status:'ready'}); toast('Marked ready'); load(); } catch(e){toast(e.message,true);} };
+  $('#fEdit').onclick = () => findingModal(f);
+  $('#fReport').onclick = () => reportModal(f.id);
+  $('#fLink').onclick = () => linkTrafficModal(f);
+}
+
+function findingModal(f) {
+  const v = f || {};
+  const inp = (id,label,val,area=false) => `<label style="${area?'grid-column:1/-1':''}">${label}${area?`<textarea id="${id}">${esc(val)}</textarea>`:`<input id="${id}" value="${esc(val)}">`}</label>`;
+  modal(f?'Edit finding':'New finding', `<div class="form-grid">
+    ${inp('fTitle','Title',v.title)}${inp('fAsset','Affected asset',v.asset)}
+    ${inp('fSeverity','Severity',v.severity||'medium')}${inp('fCVSS','CVSS vector',v.cvss)}
+    ${inp('fSummary','Summary',v.summary,true)}${inp('fSteps','Steps to reproduce',v.steps,true)}
+    ${inp('fPoC','Minimal PoC (request/response)',v.poc,true)}${inp('fImpact','Impact',v.impact,true)}
+    ${inp('fRemediation','Remediation',v.remediation,true)}
+    <label>Task<select id="fTask"><option value="">— none —</option>${(S.tasks||[]).map(t=>`<option value="${esc(t.id)}" ${v.taskId===t.id?'selected':''}>${esc(t.title)}</option>`).join('')}</select></label>
+  </div>`, `<button class="btn" id="fCancel">Cancel</button><button class="btn primary" id="fSave">Save finding</button>`);
+  $('#fCancel').onclick = closeModal;
+  $('#fSave').onclick = async () => {
+    const body = { title:$('#fTitle').value, asset:$('#fAsset').value, severity:$('#fSeverity').value, cvss:$('#fCVSS').value,
+      summary:$('#fSummary').value, steps:$('#fSteps').value, poc:$('#fPoC').value, impact:$('#fImpact').value,
+      remediation:$('#fRemediation').value, taskId:$('#fTask').value };
+    try {
+      if (f) await api('/api/findings/'+f.id,'PATCH',body); else await api('/api/findings','POST',body);
+      closeModal(); toast(f?'Finding updated':'Finding created'); load();
+    } catch(e){ toast(e.message,true); }
+  };
+}
+
+async function reportModal(id) {
+  try {
+    const r = await api('/api/reports/generate','POST',{findingId:id});
+    modal('Paste-ready report', `${r.duplicateLocal?`<div class="scope-line">⚠ LOCAL FINGERPRINT MATCH — this signature already exists in your findings DB. Do not resubmit unchanged.</div>`:''}
+      <pre class="code" id="reportText" style="max-height:52vh">${esc(r.markdown)}</pre>`,
+      `<span class="muted">fingerprint ${esc(short(r.fingerprint,16))}… · private program DB not accessible</span>
+       <button class="btn" id="rCopy">Copy</button><button class="btn primary" id="rDownload">Download .md</button>`);
+    $('#rCopy').onclick = async () => { await navigator.clipboard.writeText(r.markdown); toast('Report copied'); };
+    $('#rDownload').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([r.markdown],{type:'text/markdown'}));
+      a.download = 'aegis7-report-'+id+'.md'; a.click(); URL.revokeObjectURL(a.href);
+    };
+  } catch(e){ toast(e.message,true); }
+}
+
+function linkTrafficModal(f) {
+  const items = (S.traffic||[]).slice(-30).reverse();
+  modal('Link traffic evidence', `<p class="hint">Select a captured request. A note with the request/response excerpt is appended to the task linked to this finding.</p>
+    <div class="list">${items.map(e=>`<label class="row" style="display:block"><input type="radio" name="tr" value="${esc(e.id)}" style="width:auto;margin-right:8px">${tag(e.method,'info')} ${esc(short(e.url,80))} <span class="muted">${esc(e.status)}</span></label>`).join('')||'<div class="empty">No traffic captured yet.</div>'}</div>`,
+    `<button class="btn" id="lCancel">Cancel</button><button class="btn primary" id="lGo">Link evidence</button>`);
+  $('#lCancel').onclick = closeModal;
+  $('#lGo').onclick = async () => {
+    const picked = $('input[name=tr]:checked');
+    if (!picked) { toast('Select one request', true); return; }
+    const e = (S.traffic||[]).find(x=>x.id===picked.value);
+    const body = `Traffic evidence for finding ${f.title}\n${e.method} ${e.url} → ${e.status}\nRequest:\n${short(e.requestBody||'(empty)',1200)}\nResponse:\n${short(e.responseBody||'(empty)',1200)}`;
+    try {
+      if (f.taskId) await api('/api/tasks/'+f.taskId+'/notes','POST',{author:'operator',kind:'observation',body});
+      else await api('/api/tasks','POST',{title:'Evidence for '+f.title,target:f.asset,scope:[f.asset]}).then(async t => {
+        await api('/api/tasks/'+t.id+'/notes','POST',{author:'operator',kind:'observation',body});
+        await api('/api/findings/'+f.id,'PATCH',{status:f.status});
+      });
+      closeModal(); toast('Evidence linked'); load();
+    } catch(err){ toast(err.message,true); }
+  };
+}
+
+/* ---------------- AGENTS ---------------- */
+function renderAgents() {
+  $('#agentGrid').innerHTML = (S.agents||[]).map(a => `<div class="card">
+    <div class="cname">${esc(a.name)} ${tag(a.enabled?'enabled':'disabled',a.enabled?'ok':'')}</div>
+    <div class="role">${esc(a.mode)} · ${esc(a.role)}</div>
+    <div class="desc">${esc(a.description||'')}</div>
+    <div class="meta" style="margin-top:8px">model: ${esc(a.model||'opencode/free')}</div>
+    <div class="actions"><button class="btn small" data-toggle="${esc(a.id)}" data-enabled="${a.enabled}">${a.enabled?'Disable':'Enable'}</button><button class="btn small" data-edit="${esc(a.id)}">Edit</button></div>
+  </div>`).join('');
+  $$('[data-toggle]').forEach(b => b.onclick = async () => {
+    const a = (S.agents||[]).find(x=>x.id===b.dataset.toggle);
+    try { await api('/api/agents','PUT',{...a,enabled:b.dataset.enabled!=='true'}); toast('Agent updated'); load(); } catch(e){toast(e.message,true);}
+  });
+  $$('[data-edit]').forEach(b => b.onclick = () => { const a=(S.agents||[]).find(x=>x.id===b.dataset.edit); agentModal(a); });
+}
+function agentModal(a) {
+  const v = a||{};
+  modal(a?'Edit agent':'Add agent', `<div class="form-grid">
+    <label>Name<input id="gName" value="${esc(v.name||'')}"></label>
+    <label>Role<input id="gRole" value="${esc(v.role||'recon')}"></label>
+    <label>Mode<input id="gMode" value="${esc(v.mode||'custom')}"></label>
+    <label>Model<input id="gModel" value="${esc(v.model||'opencode/free')}"></label>
+    <label style="grid-column:1/-1">Description<textarea id="gDesc">${esc(v.description||'')}</textarea></label></div>`,
+    `<button class="btn" id="gCancel">Cancel</button><button class="btn primary" id="gSave">Save</button>`);
+  $('#gCancel').onclick = closeModal;
+  $('#gSave').onclick = async () => {
+    try { await api('/api/agents','PUT',{id:v.id||'',name:$('#gName').value,role:$('#gRole').value,mode:$('#gMode').value,model:$('#gModel').value,description:$('#gDesc').value,enabled:v.enabled!==false}); closeModal(); toast('Agent saved'); load(); } catch(e){toast(e.message,true);}
+  };
+}
+
+/* ---------------- LLM ---------------- */
+function renderLLM() {
+  const l = S.llm || {};
+  const set = (id,v) => { const el=$('#'+id); if (el && document.activeElement!==el) el.value=v??''; };
+  set('llmProvider',l.provider); set('llmBase',l.baseUrl); set('llmModel',l.model);
+  set('llmBinary',l.binary); set('llmArgs',(l.args||[]).join(' ')); set('llmEnv',l.envKey);
+  const cb = $('#llmApproval'); if (document.activeElement!==cb) cb.checked = l.requireApproval !== false;
+}
+$('#llmSave').onclick = async () => {
+  try { await api('/api/llm','PUT',{provider:$('#llmProvider').value,baseUrl:$('#llmBase').value,model:$('#llmModel').value,
+    binary:$('#llmBinary').value,args:$('#llmArgs').value.split(/\s+/).filter(Boolean),envKey:$('#llmEnv').value,
+    requireApproval:$('#llmApproval').checked}); toast('LLM config saved'); load(); } catch(e){toast(e.message,true);}
+};
+
+/* ---------------- TOOLS ---------------- */
+function renderTools() {
+  $('#toolList').innerHTML = (S.tools||[]).map(t => `<div class="row">
+    <div class="r1"><span class="title">${tag(t.detected?'DETECTED':'MISSING',t.detected?'ok':'')} ${esc(t.name)}</span>
+      <span>${tag(t.risk,t.risk)} ${tag(t.category,'')}</span></div>
+    <div class="meta"><span>${esc(t.description||'')}</span><span>binary: ${esc(t.binary)}</span><span>timeout: ${t.timeoutSec}s</span></div>
+    <pre class="code" style="margin-top:7px">${esc((t.argsTemplate||[]).join(' '))||'(no default args)'}</pre></div>`).join('');
+}
+$('#refreshToolsBtn').onclick = async () => { try { await api('/api/tools/refresh','POST',{}); toast('PATH rescanned'); load(); } catch(e){toast(e.message,true);} };
+$('#toolAddBtn').onclick = async () => {
+  const body = {name:$('#toolName').value,binary:$('#toolBinary').value,category:$('#toolCategory').value,
+    risk:$('#toolRisk').value,timeoutSec:Number($('#toolTimeout').value||120),argsTemplate:$('#toolArgs').value.split(/\s+/).filter(Boolean)};
+  try { await api('/api/tools','POST',body); ['#toolName','#toolBinary','#toolCategory','#toolArgs'].forEach(s=>$(s).value=''); toast('Tool registered'); load(); } catch(e){toast(e.message,true);}
+};
+
+/* ---------------- LOGS ---------------- */
+async function renderLogs() {
+  try {
+    const logs = await api('/api/logs?level='+encodeURIComponent($('#logLevel').value)+'&limit=300');
+    $('#logList').innerHTML = logs.map(l => `<div class="logline"><span class="lvl ${esc(l.level)}">${esc(l.level)}</span><span class="comp">${esc(l.component)}</span><span class="msg">${esc(l.message)}</span><span class="muted">${time(l.at)}</span></div>`).join('');
+  } catch(e){ toast(e.message,true); }
+}
+$('#logLevel').onchange = renderLogs;
+
+/* ---------------- GLOBAL ACTIONS ---------------- */
+$('#newTaskBtn').onclick = () => {
+  modal('New authorized task', `<div class="form-grid">
+    <label>Title<input id="tTitle" placeholder="e.g. lab web API — access control"></label>
+    <label>Target<input id="tTarget" placeholder="target or lab URL"></label>
+    <label style="grid-column:1/-1">Scope (comma separated, explicit in-scope assets)<input id="tScope" placeholder="lab.example.test, api.lab.example.test"></label>
+    <label>Agent<select id="tAgent"><option value="">coordinator (default)</option>${(S.agents||[]).map(a=>`<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select></label>
+    <label>Phase<select id="tPhase"><option>discover</option><option>enumerate</option><option>validate</option><option>report</option></select></label>
+  </div><div class="scope-line">Scope is mandatory. Out-of-scope targets are rejected by the command proposer.</div>`,
+  `<button class="btn" id="tCancel">Cancel</button><button class="btn primary" id="tCreate">Create task</button>`);
+  $('#tCancel').onclick = closeModal;
+  $('#tCreate').onclick = async () => {
+    try { const t = await api('/api/tasks','POST',{title:$('#tTitle').value,target:$('#tTarget').value,scopeText:$('#tScope').value,agentId:$('#tAgent').value,phase:$('#tPhase').value});
+      selTask=t.id; closeModal(); setView('tasks'); toast('Task created — scope locked'); load(); } catch(e){toast(e.message,true);}
+  };
+};
+$('#newFindingBtn').onclick = () => findingModal(null);
+$('#newAgentBtn').onclick = () => agentModal(null);
+$('#syncBtn').onclick = () => {
+  modal('Sync assets from external source', `<p class="hint">Paste JSON with domains, ips, ports, sites and endpoints. See <code>examples/assets.json</code> in the repo.</p>
+    <textarea id="syncJSON" style="min-height:260px;font-family:var(--mono);font-size:11px">{
+  "source": "external-sync",
+  "domains": ["lab.example.test"],
+  "ips": [],
+  "ports": [{"host":"lab.example.test","port":"443","protocol":"tcp"}],
+  "sites": ["https://lab.example.test"],
+  "endpoints": [{"url":"https://lab.example.test/api/v1","method":"GET"}]
+}</textarea>`,
+  `<button class="btn" id="sCancel">Cancel</button><button class="btn primary" id="sGo">Import</button>`);
+  $('#sCancel').onclick = closeModal;
+  $('#sGo').onclick = async () => {
+    try { const data = JSON.parse($('#syncJSON').value); const r = await api('/api/assets/sync','POST',data); closeModal(); toast('Imported: '+JSON.stringify(r.added)); load(); } catch(e){toast('Import failed: '+e.message,true);}
+  };
+};
+$('#trafficSearchBtn').onclick = () => loadTraffic($('#trafficSearch').value);
+$('#trafficSearch').onkeydown = e => { if (e.key==='Enter') loadTraffic(e.target.value); };
+
+$$('.nav-item').forEach(b => b.onclick = () => setView(b.dataset.view));
+$$('[data-goto]').forEach(b => b.onclick = () => setView(b.dataset.goto));
+
+load();
+setInterval(() => { if (!$('#modalRoot').innerHTML) load(); }, 4000);

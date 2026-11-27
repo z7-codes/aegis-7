@@ -1,0 +1,303 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os/exec"
+	"regexp"
+	"strings"
+	"time"
+)
+
+//go:embed tools.json
+var defaultToolsJSON []byte
+
+func defaultTools() []*ToolDef {
+	var tools []*ToolDef
+	if err := json.Unmarshal(defaultToolsJSON, &tools); err != nil {
+		return []*ToolDef{}
+	}
+	return tools
+}
+
+func detectTools(tools []*ToolDef) (found int) {
+	for _, t := range tools {
+		p, err := exec.LookPath(t.Binary)
+		t.Detected = err == nil
+		t.Path = ""
+		if err == nil {
+			t.Path = p
+			found++
+		}
+	}
+	return found
+}
+
+var placeholderRe = regexp.MustCompile(`\{([a-z_]+)\}`)
+
+func buildArgs(t *ToolDef, params map[string]string, task *Task) ([]string, error) {
+	bin := t.Binary
+	if t.Path != "" {
+		bin = t.Path
+	}
+	args := []string{bin}
+	seen := map[string]bool{}
+	for _, item := range t.ArgsTemplate {
+		matches := placeholderRe.FindAllStringSubmatch(item, -1)
+		rendered := item
+		for _, m := range matches {
+			key := m[1]
+			seen[key] = true
+			v, ok := params[key]
+			if !ok || strings.TrimSpace(v) == "" {
+				return nil, fmt.Errorf("missing parameter {%s} for tool %s", key, t.Name)
+			}
+			rendered = strings.ReplaceAll(rendered, m[0], v)
+		}
+		args = append(args, rendered)
+	}
+	if _, ok := seen["domain"]; !ok && task != nil && len(task.Scope) > 0 {
+		if _, hasHost := seen["host"]; !hasHost {
+			if _, hasURL := seen["url"]; !hasURL {
+				// Explicit callers may rely on defaults; do not add scope silently.
+			}
+		}
+	}
+	return args, nil
+}
+
+var forbiddenArgPatterns = []string{
+	"169.254.169.254", "metadata.google.internal", "metadata.azure.com",
+	"100.100.100.200", "/etc/shadow", "/etc/passwd", "id_rsa", ".aws/credentials",
+	".ssh/", "rm -rf", ":(){", "--script dos", "--max-rate 100000", "-t5", "--risk=3",
+	"--risk 3", "--batch", "-y", "--csrf-token", "--ignore-proxy",
+}
+
+func hostFromValue(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	if strings.Contains(v, "://") {
+		u, err := url.Parse(v)
+		if err == nil {
+			return strings.ToLower(u.Hostname())
+		}
+	}
+	if i := strings.IndexAny(v, "/:?"); i > 0 {
+		v = v[:i]
+	}
+	return strings.ToLower(strings.Trim(v, "[]"))
+}
+
+func hostInScope(host string, scope []string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "" {
+		return true
+	}
+	for _, raw := range scope {
+		s := strings.ToLower(strings.TrimSpace(raw))
+		s = strings.TrimPrefix(s, "*.")
+		if s == "" || s == "*" {
+			return true
+		}
+		if host == s || strings.HasSuffix(host, "."+s) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkSafety enforces scope lock and the AEGIS-7 forbidden class list.
+func checkSafety(argv []string, params map[string]string, scope []string) error {
+	joined := strings.ToLower(strings.Join(argv, " "))
+	for _, pattern := range forbiddenArgPatterns {
+		if strings.Contains(joined, pattern) {
+			return fmt.Errorf("blocked by safety policy: %q", pattern)
+		}
+	}
+	for _, key := range []string{"domain", "host", "url", "target"} {
+		if raw, ok := params[key]; ok {
+			h := hostFromValue(raw)
+			if h != "" && !hostInScope(h, scope) {
+				return fmt.Errorf("out of scope: %s (allowed: %s)", h, strings.Join(scope, ", "))
+			}
+		}
+	}
+	if raw, ok := params["path"]; ok {
+		p := strings.ToLower(raw)
+		for _, bad := range []string{"/etc/shadow", "/etc/passwd", ".aws/", ".ssh/", "id_rsa", "credentials"} {
+			if strings.Contains(p, bad) {
+				return fmt.Errorf("blocked by safety policy: %q", bad)
+			}
+		}
+	}
+	if len(scope) == 0 {
+		return errors.New("no scope defined on task; refusing tool proposal")
+	}
+	return nil
+}
+
+type cappedWriter struct {
+	buf       bytes.Buffer
+	max       int
+	truncated bool
+}
+
+func (c *cappedWriter) String() string { return c.buf.String() }
+
+func (c *cappedWriter) Write(p []byte) (int, error) {
+	if c.buf.Len() >= c.max {
+		c.truncated = true
+		return len(p), nil
+	}
+	room := c.max - c.buf.Len()
+	if len(p) > room {
+		_, _ = c.buf.Write(p[:room])
+		c.truncated = true
+		return len(p), nil
+	}
+	return c.buf.Write(p)
+}
+
+func runCommand(t *ToolDef, argv []string) (stdout, stderr string, code int, truncated bool, elapsed time.Duration, err error) {
+	timeout := t.TimeoutSec
+	if timeout <= 0 {
+		timeout = 60
+	}
+	if timeout > 600 {
+		timeout = 600
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	out := &cappedWriter{max: 512 * 1024}
+	errb := &cappedWriter{max: 128 * 1024}
+	cmd.Stdout = out
+	cmd.Stderr = errb
+
+	start := time.Now()
+	err = cmd.Run()
+	elapsed = time.Since(start)
+	stdout, stderr = out.String(), errb.String()
+	truncated = out.truncated || errb.truncated
+	code = 0
+	if err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			code = ee.ExitCode()
+		} else {
+			code = -1
+		}
+	}
+	return stdout, stderr, code, truncated, elapsed, err
+}
+
+var (
+	hostLineRe = regexp.MustCompile(`(?i)^(?:\*\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)$`)
+	ipLineRe   = regexp.MustCompile(`^([0-9]{1,3}(?:\.[0-9]{1,3}){3})$`)
+	urlLineRe  = regexp.MustCompile(`https?://[^\s"'<>]+`)
+	nmapHostRe = regexp.MustCompile(`Nmap scan report for (?:\S+ )?([\w.-]+)`)
+	nmapPortRe = regexp.MustCompile(`(\d+)/(tcp|udp)\s+open`)
+)
+
+func addAssetLocked(st *State, a *Asset) bool {
+	a.Value = strings.TrimSpace(a.Value)
+	if a.Value == "" {
+		return false
+	}
+	for _, existing := range st.Assets {
+		if existing.Type == a.Type && existing.Value == a.Value {
+			return false
+		}
+	}
+	if a.ID == "" {
+		a.ID = newID("asset")
+	}
+	if a.FirstSeen == "" {
+		a.FirstSeen = now()
+	}
+	if a.Links == nil {
+		a.Links = []string{}
+	}
+	if a.Tags == nil {
+		a.Tags = []string{}
+	}
+	st.Assets = append(st.Assets, a)
+	return true
+}
+
+// ingestOutput turns CLI output into graph assets plus a research note.
+func ingestOutput(st *State, task *Task, tool, output string) int {
+	added := 0
+	hosts := map[string]bool{}
+	src := "tool:" + tool
+
+	for _, raw := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		if m := nmapHostRe.FindStringSubmatch(line); len(m) == 2 {
+			hosts[m[1]] = true
+		}
+		if m := nmapPortRe.FindStringSubmatch(line); len(m) == 3 {
+			portHost := ""
+			for h := range hosts {
+				portHost = h
+				break
+			}
+			if addAssetLocked(st, &Asset{
+				Type: "port", Value: fmt.Sprintf("%s:%s/%s", portHost, m[1], m[2]),
+				Label: fmt.Sprintf("%s:%s", portHost, m[1]), Source: src, TaskID: task.ID,
+				Links: []string{portHost},
+			}) {
+				added++
+			}
+		}
+		low := strings.ToLower(tool)
+		if low == "subfinder" || low == "dnsx" || strings.HasPrefix(low, "dig") || strings.HasPrefix(low, "curl-crtsh") {
+			if m := hostLineRe.FindStringSubmatch(line); len(m) == 2 {
+				if addAssetLocked(st, &Asset{Type: "domain", Value: m[1], Source: src, TaskID: task.ID}) {
+					added++
+				}
+			}
+			if m := ipLineRe.FindStringSubmatch(line); len(m) == 2 {
+				if addAssetLocked(st, &Asset{Type: "ip", Value: m[1], Source: src, TaskID: task.ID}) {
+					added++
+				}
+			}
+		}
+		if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
+			if addAssetLocked(st, &Asset{Type: "site", Value: line, Source: src, TaskID: task.ID}) {
+				added++
+			}
+		}
+	}
+
+	// Generic URL extraction for any tool that prints URLs.
+	if added == 0 {
+		for _, u := range urlLineRe.FindAllString(output, 100) {
+			u = strings.TrimRight(u, "),]")
+			if addAssetLocked(st, &Asset{Type: "site", Value: u, Source: src, TaskID: task.ID}) {
+				added++
+			}
+		}
+	}
+
+	summary := strings.TrimSpace(output)
+	if summary == "" {
+		summary = "(no output)"
+	}
+	task.Notes = append(task.Notes, Note{
+		ID: newID("note"), Author: "tool:" + tool, Kind: "observation",
+		Body: fmt.Sprintf("Output from %s:\n%s", tool, truncate(summary, 6000)), At: now(),
+	})
+	return added
+}
