@@ -156,9 +156,12 @@ This loads the Aspira VDP scope, the `uat*`/`orms`/staff-host exclusions, the re
 Engagement view with one click.
 
 The `http-get-identified` tool expands `{username}` into those headers. It refuses to
-propose anything until an engagement username is set. `http-get-identified-custom` adds one
-validated header (`Origin`, `X-API-Key`, etc.); CRLF injection, curl `@file` expansion,
-`Host` overrides and proxy auth overrides are blocked. Every request is throttled to the
+propose anything until an engagement username is set. `http-get-identified-custom` and
+`http-get-identified-custom2` add one or two validated headers (`Origin`, `X-API-Key`,
+`X-Requested-With`, etc.). `http-options-identified-preflight` sends a read-only OPTIONS
+preflight with three validated headers (`Origin`, `Access-Control-Request-Method`,
+`Access-Control-Request-Headers`). CRLF injection, curl `@file` expansion, `Host`
+overrides and proxy auth overrides are blocked. Every request is throttled to the
 configured budget, and the execution-time safety re-check applies exclusions again.
 
 > Production VDPs stay production: use only accounts you created, never real payment

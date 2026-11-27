@@ -40,7 +40,7 @@ func detectTools(tools []*ToolDef) (found int) {
 	return found
 }
 
-var placeholderRe = regexp.MustCompile(`\{([a-z_]+)\}`)
+var placeholderRe = regexp.MustCompile(`\{([a-z_][a-z0-9_]*)\}`)
 var headerNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
 
 // validateHeader keeps custom curl headers safe: no CRLF injection, no curl
@@ -83,7 +83,7 @@ func buildArgs(t *ToolDef, params map[string]string, _ *Task, eng Engagement) ([
 				v = strings.TrimSpace(eng.Username)
 			case "program":
 				v = eng.Program
-			case "header":
+			case "header", "header1", "header2", "header3":
 				v = params[key]
 				if err := validateHeader(v); err != nil {
 					return nil, fmt.Errorf("unsafe header for tool %s: %v", t.Name, err)
@@ -338,7 +338,7 @@ func addAssetLocked(st *State, a *Asset) bool {
 
 var assetDiscoveryNames = []string{
 	"subfinder", "dnsx", "dig", "curl-crtsh", "nmap", "httpx", "ffuf", "feroxbuster",
-	"nuclei", "http-get-identified", "http-get-identified-custom",
+	"nuclei", "http-get-identified", "http-get-identified-custom", "http-get-identified-custom2",
 }
 
 func isAssetDiscoveryTool(tool string) bool {

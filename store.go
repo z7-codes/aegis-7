@@ -271,6 +271,36 @@ func NewStore(path string, brand Brand, tools []*ToolDef) (*Store, error) {
 	return s, nil
 }
 
+// mergeBundledTools keeps operator-added tools and per-tool enabled/path state,
+// while refreshing bundled tool definitions from the current binary. Without
+// this, old state files would keep stale argsTemplate values after an upgrade.
+func mergeBundledTools(existing, bundled []*ToolDef) []*ToolDef {
+	byName := make(map[string]*ToolDef, len(existing))
+	for _, t := range existing {
+		if t != nil && t.Name != "" {
+			byName[t.Name] = t
+		}
+	}
+	for _, b := range bundled {
+		if b == nil || b.Name == "" {
+			continue
+		}
+		if e, ok := byName[b.Name]; ok {
+			enabled, path, detected := e.Enabled, e.Path, e.Detected
+			args := append([]string(nil), b.ArgsTemplate...)
+			*e = *b
+			e.ArgsTemplate = args
+			e.Enabled, e.Path, e.Detected = enabled, path, detected
+			continue
+		}
+		cp := *b
+		cp.ArgsTemplate = append([]string(nil), b.ArgsTemplate...)
+		existing = append(existing, &cp)
+		byName[cp.Name] = &cp
+	}
+	return existing
+}
+
 func (s *Store) ensureDefaults(tools []*ToolDef) {
 	if s.data.Engagement.MaxRPS <= 0 {
 		s.data.Engagement.MaxRPS = 10
@@ -302,9 +332,7 @@ func (s *Store) ensureDefaults(tools []*ToolDef) {
 	if s.data.Fingerprints == nil {
 		s.data.Fingerprints = []*Fingerprint{}
 	}
-	if len(s.data.Tools) == 0 {
-		s.data.Tools = tools
-	}
+	s.data.Tools = mergeBundledTools(s.data.Tools, tools)
 	if len(s.data.Agents) == 0 {
 		s.data.Agents = []*Agent{
 			{ID: "agent_coordinator", Name: "Coordinator", Role: "orchestrator", Mode: "XBOW-style swarm", Description: "Plans work, merges notes, files findings. Never executes by itself.", Model: "opencode/free", Enabled: true},

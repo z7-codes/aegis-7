@@ -122,6 +122,67 @@ func TestBuildArgsCustomHeaderSafety(t *testing.T) {
 			t.Errorf("unsafe header %q should be blocked", bad)
 		}
 	}
+	tool.ArgsTemplate = []string{"-H", "{header1}", "-H", "{header2}", "{url}"}
+	args, err = buildArgs(tool, map[string]string{
+		"header1": "Origin: https://example.test",
+		"header2": "X-Requested-With: XMLHttpRequest",
+		"url":     "https://www.reserveamerica.com/",
+	}, &Task{}, eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(args, " "), "X-Requested-With: XMLHttpRequest") {
+		t.Fatalf("second header missing from %q", args)
+	}
+	tool.ArgsTemplate = []string{"-X", "OPTIONS", "-H", "{header1}", "-H", "{header2}", "-H", "{header3}", "{url}"}
+	args, err = buildArgs(tool, map[string]string{
+		"header1": "Origin: https://example.test",
+		"header2": "Access-Control-Request-Method: GET",
+		"header3": "Access-Control-Request-Headers: api-key",
+		"url":     "https://www.reserveamerica.com/",
+	}, &Task{}, eng)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(args, " "), "Access-Control-Request-Headers: api-key") {
+		t.Fatalf("third header missing from %q", args)
+	}
+}
+
+func TestMergeBundledToolsRefreshesStaleState(t *testing.T) {
+	existing := []*ToolDef{
+		{Name: "http-get-identified", Binary: "curl", ArgsTemplate: []string{"-sS", "{url}"}, Enabled: false},
+		{Name: "operator-custom", Binary: "python3", ArgsTemplate: []string{"-c", "print(1)"}, Enabled: true},
+	}
+	bundled := []*ToolDef{
+		{Name: "http-get-identified", Binary: "curl", ArgsTemplate: []string{"-A", "Intigriti-{username}", "{url}"}, Enabled: true},
+		{Name: "http-get-identified-custom2", Binary: "curl", ArgsTemplate: []string{"-H", "{header1}", "{url}"}, Enabled: true},
+	}
+	got := mergeBundledTools(existing, bundled)
+	if len(got) != 3 {
+		t.Fatalf("got %d tools, want 3", len(got))
+	}
+	var updated *ToolDef
+	for _, tool := range got {
+		if tool.Name == "http-get-identified" {
+			updated = tool
+		}
+	}
+	if updated == nil || len(updated.ArgsTemplate) != 3 {
+		t.Fatalf("bundled tool definition was not refreshed: %+v", updated)
+	}
+	if updated.Enabled {
+		t.Fatal("operator disabled state should be preserved")
+	}
+	foundCustom := false
+	for _, tool := range got {
+		if tool.Name == "operator-custom" {
+			foundCustom = true
+		}
+	}
+	if !foundCustom {
+		t.Fatal("operator-added tool was dropped")
+	}
 }
 
 func TestAspiraPresetLoads(t *testing.T) {
