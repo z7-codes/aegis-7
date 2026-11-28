@@ -482,7 +482,7 @@ function renderHunt() {
   } else {
     const field = (label, val) => `<div class="field"><div class="muted">${label}</div><div class="nbody" style="white-space:pre-wrap">${esc(val) || '—'}</div></div>`;
     box.innerHTML = `<div class="detail-head"><h2>${tag('NEXT', 'ok')} ${esc(c.patternName)}</h2>
-      <div class="meta"><span>${tag(c.tool, c.toolDetected ? 'ok' : '')}</span><span>${esc(short(c.surface, 90))}</span><span>score ${esc(c.score)}</span></div></div>
+      <div class="meta"><span>${tag(c.tool, c.toolDetected ? 'ok' : '')}</span><span>${esc(short(c.surface, 90))}</span><span>${(c.hints || []).map(h => tag(h, 'info')).join(' ')}</span><span>score ${esc(c.score)}</span></div></div>
       <div class="detail-body">
         ${field('Why this is next', c.rationale)}${field('Expected evidence', c.expected)}${field('Constraint', c.requires)}
         <h4>Approval-gated parameters</h4><pre class="code">${esc(JSON.stringify(c.params, null, 2))}</pre>

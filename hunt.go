@@ -102,6 +102,7 @@ type HuntAdvice struct {
 	Expected     string            `json:"expected"`
 	Requires     string            `json:"requires,omitempty"`
 	Evidence     []huntEvidence    `json:"evidence"`
+	Hints        []string          `json:"hints,omitempty"`
 	Score        int               `json:"score"`
 }
 
@@ -116,6 +117,40 @@ type HuntAdviceResponse struct {
 	SkippedMissingTool int                `json:"skippedMissingTool"`
 	SkippedNoRationale int                `json:"skippedNoRationale"`
 	Note               string             `json:"note"`
+}
+
+// huntHintRule lifts evidence-backed endpoints that are more likely to matter
+// to an attacker (identity, object IDs, privileged surfaces, schemas) above
+// public reference data. Hints only change ranking — never scope or approval.
+type huntHintRule struct {
+	label  string
+	weight int
+	re     *regexp.Regexp
+}
+
+var huntHintRules = []huntHintRule{
+	{"auth/session", 14, regexp.MustCompile(`(?i)(?:^|[^a-z])(auth|authentication|login|logout|session|token|oauth|oidc|saml|sso|credential|password|passcode|mfa|2fa|reset|api[_-]?key|secret)(?:[^a-z]|$)`)},
+	{"object-id", 10, regexp.MustCompile(`(?i)(?:^|[^a-z])(user[_-]?id|account[_-]?id|tenant[_-]?id|userId|accountId|tenantId|uuid|profile|invoice|order|booking|ticket|document|resource|object)(?:[^a-z]|$)|/id/|[?&]id=|\{id\}`)},
+	{"privileged-surface", 10, regexp.MustCompile(`(?i)(?:^|[^a-z])(admin|internal|manage|config|configuration|settings|debug|actuator|swagger|openapi|graphiql|staff)(?:[^a-z]|$)`)},
+	{"schema/introspection", 8, regexp.MustCompile(`(?i)(?:^|[^a-z])(graphql|__schema|introspection)(?:[^a-z]|$)|swagger\.json|openapi\.json`)},
+	{"reference-data", -6, regexp.MustCompile(`(?i)(?:^|[^a-z])(countries|country|health|version|changelog|favicon|robots|sitemap)(?:[^a-z]|$)|(?i)\.(css|png|jpg|jpeg|gif|svg|woff2?|ico)(?:$|[^a-z])`)},
+	{"state-change/bulk-risk", -12, regexp.MustCompile(`(?i)(?:^|[^a-z])(expire|logout|delete|remove|reset|revoke|refresh|update|create|submit|action|execute|upload|backup|export|download)(?:[^a-z]|$)`)},
+}
+
+func huntSurfaceHints(surface *huntSurface) (int, []string) {
+	text := strings.ToLower(strings.TrimSpace(surface.Value + "\n" + surface.URL + "\n" + surface.Text))
+	if text == "" {
+		return 0, nil
+	}
+	bonus, hints := 0, []string{}
+	for _, rule := range huntHintRules {
+		if !rule.re.MatchString(text) {
+			continue
+		}
+		bonus += rule.weight
+		hints = append(hints, rule.label)
+	}
+	return bonus, hints
 }
 
 var huntURLRe = regexp.MustCompile(`https?://[^\s<>"'\\)]+`)
@@ -312,11 +347,16 @@ func (idx *huntSurfaceIndex) enrich(taskID, host, source, detail string) {
 		if surface.TaskID != taskID {
 			continue
 		}
-		matched := host != "" && surface.Host == host
-		if !matched && host != "" && surface.URL != "" {
-			matched = strings.Contains(strings.ToLower(surface.URL), host)
-		}
-		if !matched && host == "" && surface.Value != "" {
+		// Evidence from one endpoint must not leak onto every other path on the
+		// same host: that would corrupt both the hint labels and the ranking.
+		matched := false
+		if host != "" && surface.Host == host {
+			matched = surface.URL == "" || strings.EqualFold(strings.TrimSpace(surface.Value), host) ||
+				strings.Contains(strings.ToLower(detail), strings.ToLower(surface.Value))
+		} else if host != "" && surface.URL != "" {
+			matched = strings.Contains(strings.ToLower(surface.URL), host) &&
+				strings.Contains(strings.ToLower(detail), strings.ToLower(surface.Value))
+		} else if host == "" && surface.Value != "" {
 			matched = strings.Contains(strings.ToLower(detail), strings.ToLower(surface.Value))
 		}
 		if matched {
@@ -612,6 +652,7 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 		if task == nil {
 			continue
 		}
+		hintBonus, hints := huntSurfaceHints(surface)
 		for _, pattern := range book.Patterns {
 			signals := matchHuntPattern(pattern, surface.Text)
 			if len(signals) == 0 {
@@ -680,7 +721,8 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 					Expected:     redactSecrets(check.Expected),
 					Requires:     redactSecrets(check.Requires),
 					Evidence:     evidence,
-					Score:        surface.Score + patternScore + check.Score,
+					Hints:        append([]string{}, hints...),
+					Score:        surface.Score + patternScore + check.Score + hintBonus,
 				})
 			}
 		}

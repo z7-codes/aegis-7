@@ -200,6 +200,73 @@ func TestHuntTriageKeepsOriginalityUnknownAndRejectsOutOfScope(t *testing.T) {
 	}
 }
 
+func TestHuntAdvicePrioritizesHighValueHints(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	st.Traffic = append(st.Traffic,
+		&TrafficEntry{
+			ID: "traf-auth", URL: "https://lab.example.test/api/v1/auth/status", Method: "GET", Status: 401,
+			Host: "lab.example.test", TaskID: task.ID,
+			ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+			ResponseBody:    `{"error":"unauthorized"}`, At: now(),
+		},
+		&TrafficEntry{
+			ID: "traf-ref", URL: "https://lab.example.test/api/app/countries", Method: "GET", Status: 200,
+			Host: "lab.example.test", TaskID: task.ID,
+			ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+			ResponseBody:    `{"countries":[]}`, At: now(),
+		},
+		&TrafficEntry{
+			ID: "traf-risk", URL: "https://lab.example.test/api/v1/auth/logout", Method: "GET", Status: 200,
+			Host: "lab.example.test", TaskID: task.ID,
+			ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+			ResponseBody:    `{"ok":true}`, At: now(),
+		},
+	)
+
+	resp, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Recommendation == nil || !strings.Contains(resp.Recommendation.Surface, "/auth/") {
+		t.Fatalf("auth surface should outrank public reference data: %+v", resp.Recommendation)
+	}
+	foundAuthHint, foundRiskHint := false, false
+	for _, c := range resp.Candidates {
+		for _, h := range c.Hints {
+			switch h {
+			case "auth/session":
+				foundAuthHint = true
+			case "state-change/bulk-risk":
+				foundRiskHint = true
+			}
+		}
+		if strings.Contains(c.Surface, "/countries") {
+			t.Fatalf("reference data should be demoted out of the shortlist: %+v", c)
+		}
+		if strings.Contains(c.Surface, "/logout") && c.Score >= resp.Recommendation.Score {
+			t.Fatalf("state-change endpoint outranked the read-only auth surface: %+v", c)
+		}
+	}
+	if !foundAuthHint || !foundRiskHint {
+		t.Fatalf("expected hint labels: auth=%v risk=%v candidates=%+v",
+			foundAuthHint, foundRiskHint, resp.Candidates)
+	}
+	_, refLabels := huntSurfaceHints(&huntSurface{
+		Value: "https://lab.example.test/api/app/countries",
+		URL:   "https://lab.example.test/api/app/countries",
+		Text:  "public reference data",
+	})
+	hasRef := false
+	for _, h := range refLabels {
+		if h == "reference-data" {
+			hasRef = true
+		}
+	}
+	if !hasRef {
+		t.Fatalf("reference-data hint missing: %v", refLabels)
+	}
+}
+
 func TestQueueHuntAdviceRequiresHumanApproval(t *testing.T) {
 	st, task := huntTestState(t, "lab.example.test", nil)
 	st.Traffic = append(st.Traffic, &TrafficEntry{

@@ -132,6 +132,13 @@ authorized assets. Every suggested argv array is rebuilt through the same `build
 scope, exclusion and hard-mode rationale checks as a manual proposal, then skipped if the
 same tool/parameter pair is already in the task's tool-call history.
 
+Ranking prefers surfaces with identity/auth, object IDs, privileged or debug/config
+surfaces, and schema/introspection hints; public reference data, static assets, and
+state-changing or bulk-export paths (`logout`, `expire`, `refresh`, `export`, `delete`,
+`submit`, …) are penalized so a read-only check wins. Each candidate returns a `hints`
+array so the operator can see why it was ranked there. Hints only affect ordering — they
+never widen scope or bypass approval.
+
 Endpoints:
 
 - `GET /api/hunt/playbooks` — embedded attack-pattern library.
