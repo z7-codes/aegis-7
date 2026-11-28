@@ -1,4 +1,4 @@
-.PHONY: build run test docker-up cross clean fmt
+.PHONY: build run docker-up cross clean fmt vet lint test check
 
 BINARY := aegis-7
 VERSION := 1.1.0
@@ -9,12 +9,19 @@ build:
 run: build
 	./$(BINARY) -addr 127.0.0.1:8787
 
-test:
-	go vet ./...
-	go test ./...
-
 fmt:
-	gofmt -w *.go
+	gofmt -w .
+
+vet:
+	go vet ./...
+
+lint:
+	golangci-lint run
+
+test:
+	go test ./... -race
+
+check: fmt vet lint test
 
 docker-up:
 	docker compose up --build -d
