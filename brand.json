@@ -1,7 +1,44 @@
 {
   "name": "AEGIS-7",
-  "tagline": "AI-Assisted Penetration Testing Operator Console",
-  "footer": "Built for Z7",
-  "version": "1.1.0",
-  "author": "Z7"
+  "shortName": "AEGIS",
+  "attribution": "Built for Z7",
+  "positioning": "Self-hosted penetration testing operator console",
+  "category": "security tooling",
+  "voice": ["terse", "technical", "honest about limits", "no marketing superlatives"],
+  "tagline": "One cockpit. Your tools. Your evidence.",
+  "monogram": "A7",
+  "mark": {
+    "description": "Single-stroke geometric shield, numeral 7 cut in negative space",
+    "construction": "8u stroke, 12u chamfer, 7 built from a 3:1 horizontal bar and a 38 degree diagonal",
+    "clearspace": "1x shield width on all sides",
+    "minSizePx": 24
+  },
+  "palette": {
+    "field": { "hex": "#0B0C0E", "role": "background" },
+    "ink": { "hex": "#EDEAE3", "role": "primary text" },
+    "signal": { "hex": "#E8A33D", "role": "accent, mark, focus, links" },
+    "muted": { "hex": "#8B8F96", "role": "secondary text" },
+    "line": { "hex": "#24262B", "role": "borders, rules" },
+    "pass": { "hex": "#6FA36F", "role": "detected / pass" },
+    "fail": { "hex": "#C4553F", "role": "missing / fail" }
+  },
+  "type": {
+    "display": "geometric grotesque, 700, tracking -0.02em",
+    "ui": "system sans stack",
+    "data": "ui-monospace, SFMono-Regular, Menlo, monospace"
+  },
+  "assets": {
+    "mark": "assets/logo/mark.svg",
+    "markRaster": "assets/logo/mark-amber-1024.png",
+    "iconTile": "assets/logo/icon-tile-1024.png",
+    "favicon": "assets/logo/favicon.svg",
+    "wordmark": "assets/wordmark.svg",
+    "banner": "assets/brand/banner-3x1.png",
+    "social": "assets/brand/social-preview-1280x640.png"
+  },
+  "rules": {
+    "markOnDark": true,
+    "markOnLight": "only with the ink variant, never amber on white",
+    "never": ["stretch", "recolor outside palette", "add glow", "rotate", "outline the wordmark", "set the wordmark in a serif"]
+  }
 }
