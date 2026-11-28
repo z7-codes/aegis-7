@@ -317,3 +317,31 @@ func TestQueueHuntAdviceRequiresHumanApproval(t *testing.T) {
 		t.Fatalf("hard-mode rationale too short: %q", out.Candidate.Rationale)
 	}
 }
+
+func TestHuntAdviceEmitsGraphQLIntrospectionWithJSONBody(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	st.Traffic = append(st.Traffic, &TrafficEntry{
+		ID: "traf-graphql", URL: "https://lab.example.test/graphql", Method: "GET", Status: 200,
+		Host: "lab.example.test", TaskID: task.ID,
+		ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+		ResponseBody:    `{"data":{"__schema":{}}}`, At: now(),
+	})
+
+	resp, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, candidate := range resp.Candidates {
+		if candidate.CheckID != "graphql-introspection" {
+			continue
+		}
+		found = true
+		if !strings.Contains(candidate.Params["body"], "__schema") {
+			t.Fatalf("introspection candidate lost its JSON body: %+v", candidate.Params)
+		}
+	}
+	if !found {
+		t.Fatalf("graphql-introspection candidate was not emitted: %+v", resp.Candidates)
+	}
+}

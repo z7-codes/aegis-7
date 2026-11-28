@@ -734,7 +734,12 @@ func renderHuntParams(check HuntPatternCheck, surface *huntSurface) (map[string]
 			return nil, false
 		}
 		rendered := strings.TrimSpace(replacer.Replace(value))
-		if rendered == "" || strings.Contains(rendered, "{") || strings.ContainsAny(rendered, "\r\n\x00") {
+		for _, ph := range []string{"{url}", "{base}", "{host}", "{domain}", "{target}", "{path}"} {
+			if strings.Contains(rendered, ph) {
+				return nil, false
+			}
+		}
+		if rendered == "" || strings.ContainsAny(rendered, "\r\n\x00") {
 			return nil, false
 		}
 		params[key] = rendered
