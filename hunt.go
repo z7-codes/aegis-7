@@ -87,6 +87,17 @@ type HuntPatternMatch struct {
 	Surfaces       []string `json:"surfaces"`
 }
 
+// HuntHypothesis is an evidence-derived authz lead. It never authorizes a
+// request; it only annotates and ranks human-reviewed advice.
+type HuntHypothesis struct {
+	ID           string  `json:"id"`
+	Surface      string  `json:"surface"`
+	OracleID     string  `json:"oracle_id"`
+	Identity     string  `json:"identity"`
+	SurfaceScore float64 `json:"surface_score"`
+	Reason       string  `json:"reason,omitempty"`
+}
+
 type HuntAdvice struct {
 	ID           string            `json:"id"`
 	TaskID       string            `json:"taskId"`
@@ -103,6 +114,9 @@ type HuntAdvice struct {
 	Requires     string            `json:"requires,omitempty"`
 	Evidence     []huntEvidence    `json:"evidence"`
 	Hints        []string          `json:"hints,omitempty"`
+	OracleID     string            `json:"oracle_id,omitempty"`
+	Identity     string            `json:"identity,omitempty"`
+	SurfaceScore float64           `json:"surface_score,omitempty"`
 	Score        int               `json:"score"`
 }
 
@@ -110,6 +124,7 @@ type HuntAdviceResponse struct {
 	TaskID             string             `json:"taskId,omitempty"`
 	EvidenceReviewed   HuntEvidenceCounts `json:"evidenceReviewed"`
 	Patterns           []HuntPatternMatch `json:"patterns"`
+	Hypotheses         []HuntHypothesis   `json:"hypotheses"`
 	Recommendation     *HuntAdvice        `json:"recommendation"`
 	Candidates         []HuntAdvice       `json:"candidates"`
 	SkippedDuplicate   int                `json:"skippedDuplicate"`
@@ -151,6 +166,141 @@ func huntSurfaceHints(surface *huntSurface) (int, []string) {
 		hints = append(hints, rule.label)
 	}
 	return bonus, hints
+}
+
+// huntAuthzHypotheses builds M2 authz leads from the same evidence collector
+// used by /api/hunt/advice. It performs no network I/O and never crawls.
+func huntAuthzHypotheses(st *State, taskID string) ([]HuntHypothesis, map[string]HuntHypothesis) {
+	observations := []SurfaceObservation{}
+	for _, task := range st.Tasks {
+		if taskID != "" && task.ID != taskID {
+			continue
+		}
+		for _, call := range task.ToolCalls {
+			if strings.TrimSpace(call.Result) == "" {
+				continue
+			}
+			observations = append(observations, SurfaceObservation{
+				ID: call.ID, Source: "tool:" + call.Tool, Text: call.Result,
+			})
+		}
+		for _, note := range task.Notes {
+			if strings.TrimSpace(note.Body) == "" {
+				continue
+			}
+			observations = append(observations, SurfaceObservation{
+				ID: note.ID, Source: "note:" + note.Author, Text: note.Body,
+			})
+		}
+	}
+	for _, entry := range st.Traffic {
+		if taskID != "" && entry.TaskID != "" && entry.TaskID != taskID {
+			continue
+		}
+		observations = append(observations, SurfaceObservation{
+			ID: entry.ID, Source: "traffic", Method: entry.Method, URL: entry.URL,
+			Status: entry.Status, RequestBody: entry.RequestBody,
+			ResponseBody: entry.ResponseBody,
+		})
+	}
+
+	hypotheses := []HuntHypothesis{}
+	byKey := map[string]HuntHypothesis{}
+	for _, surface := range BuildSurfaceMap(observations) {
+		hypothesis := huntHypothesisForSurface(surface)
+		if hypothesis.ID == "" {
+			continue
+		}
+		hypotheses = append(hypotheses, hypothesis)
+		for _, key := range huntHypothesisKeys(surface) {
+			existing, ok := byKey[key]
+			if !ok || hypothesis.SurfaceScore > existing.SurfaceScore {
+				byKey[key] = hypothesis
+			}
+		}
+	}
+	return hypotheses, byKey
+}
+
+func huntHypothesisForSurface(surface Surface) HuntHypothesis {
+	oracleID := ""
+	identity := "A"
+	switch surface.Class {
+	case SurfaceClassObject:
+		oracleID = "oracle-ownership"
+		if len(surface.Refs) > 0 && strings.TrimSpace(surface.Refs[0].Owner) != "" {
+			identity = surface.Refs[0].Owner
+		}
+	case SurfaceClassAdmin, SurfaceClassDebug:
+		oracleID = "oracle-func-authz"
+		identity = "admin"
+	case SurfaceClassGraphQL:
+		oracleID = "oracle-massassign"
+	default:
+		if surface.CanStateChange() {
+			for _, param := range surface.Params {
+				if privilegedParamRE.MatchString(param.Name) {
+					oracleID = "oracle-massassign"
+					break
+				}
+			}
+		}
+	}
+	if oracleID == "" || surface.Score < 0.15 || surface.URL == "" {
+		return HuntHypothesis{}
+	}
+	sum := sha256.Sum256([]byte(surface.Method + "|" + canonicalSurfaceURL(surface.URL) + "|" + oracleID))
+	reasons := append([]string{}, surface.Reasons...)
+	if len(reasons) > 3 {
+		reasons = reasons[:3]
+	}
+	return HuntHypothesis{
+		ID:           hex.EncodeToString(sum[:])[:12],
+		Surface:      surface.URL,
+		OracleID:     oracleID,
+		Identity:     identity,
+		SurfaceScore: surface.Score,
+		Reason:       strings.Join(reasons, "; "),
+	}
+}
+
+func huntHypothesisKeys(surface Surface) []string {
+	keys := []string{surface.URL, canonicalSurfaceURL(surface.URL)}
+	if u, err := url.Parse(surface.URL); err == nil {
+		keys = append(keys, u.Path, u.Scheme+"://"+u.Host+u.Path)
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, key := range keys {
+		key = strings.TrimSpace(key)
+		if key == "" || key == "/" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	return out
+}
+
+func huntMatchHypothesis(surface *huntSurface, byKey map[string]HuntHypothesis) (HuntHypothesis, bool) {
+	for _, key := range []string{surface.URL, surface.Value, surface.BaseURL} {
+		if hypothesis, ok := byKey[strings.TrimSpace(key)]; ok {
+			return hypothesis, true
+		}
+	}
+	keys := make([]string, 0, len(byKey))
+	for key := range byKey {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		hypothesis := byKey[key]
+		if strings.Contains(strings.ToLower(surface.Text), strings.ToLower(hypothesis.Surface)) ||
+			strings.Contains(strings.ToLower(surface.URL), strings.ToLower(key)) {
+			return hypothesis, true
+		}
+	}
+	return HuntHypothesis{}, false
 }
 
 var huntURLRe = regexp.MustCompile(`https?://[^\s<>"'\\)]+`)
@@ -612,11 +762,14 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 	resp := HuntAdviceResponse{
 		TaskID:     taskID,
 		Patterns:   []HuntPatternMatch{},
+		Hypotheses: []HuntHypothesis{},
 		Candidates: []HuntAdvice{},
 		Note:       "Evidence-driven suggestions only; no requests were sent. Queueing still requires a human approval before execution.",
 	}
 	idx := collectHuntSurfaces(st, taskID)
 	resp.EvidenceReviewed = idx.counts
+	var authzByKey map[string]HuntHypothesis
+	resp.Hypotheses, authzByKey = huntAuthzHypotheses(st, taskID)
 	if idx.counts.Surfaces == 0 {
 		return resp, nil
 	}
@@ -653,6 +806,11 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 			continue
 		}
 		hintBonus, hints := huntSurfaceHints(surface)
+		hypothesis, hasHypothesis := huntMatchHypothesis(surface, authzByKey)
+		authzBonus := 0
+		if hasHypothesis {
+			authzBonus = int(hypothesis.SurfaceScore*10 + 0.5)
+		}
 		for _, pattern := range book.Patterns {
 			signals := matchHuntPattern(pattern, surface.Text)
 			if len(signals) == 0 {
@@ -722,7 +880,10 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 					Requires:     redactSecrets(check.Requires),
 					Evidence:     evidence,
 					Hints:        append([]string{}, hints...),
-					Score:        surface.Score + patternScore + check.Score + hintBonus,
+					OracleID:     hypothesis.OracleID,
+					Identity:     hypothesis.Identity,
+					SurfaceScore: hypothesis.SurfaceScore,
+					Score:        surface.Score + patternScore + check.Score + hintBonus + authzBonus,
 				})
 			}
 		}

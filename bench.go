@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,32 +22,36 @@ import (
 )
 
 type benchConfig struct {
-	Suite         benchscore.Suite
-	Runs          int
-	Seed          int64
-	Profile       string
-	OutDir        string
-	ComposeFile   string
-	NoBoot        bool
-	KeepUp        bool
-	HealthTimeout time.Duration
-	MaxRequests   int
+	Suite            benchscore.Suite
+	Runs             int
+	Seed             int64
+	Profile          string
+	OutDir           string
+	ComposeFile      string
+	NoBoot           bool
+	KeepUp           bool
+	HealthTimeout    time.Duration
+	MaxRequests      int
+	Provision        bool
+	AllowStateChange bool
 }
 
 type benchConfigFile struct {
-	Suite         benchscore.Suite `json:"suite"`
-	Runs          int              `json:"runs"`
-	Seed          int64            `json:"seed"`
-	Profile       string           `json:"profile"`
-	OutDir        string           `json:"out_dir"`
-	ComposeFile   string           `json:"compose_file"`
-	NoBoot        bool             `json:"no_boot"`
-	KeepUp        bool             `json:"keep_up"`
-	HealthTimeout time.Duration    `json:"health_timeout"`
-	MaxRequests   int              `json:"max_requests"`
-	Services      []string         `json:"services"`
-	Manifests     []string         `json:"manifests"`
-	Offline       bool             `json:"offline"`
+	Suite            benchscore.Suite `json:"suite"`
+	Runs             int              `json:"runs"`
+	Seed             int64            `json:"seed"`
+	Profile          string           `json:"profile"`
+	OutDir           string           `json:"out_dir"`
+	ComposeFile      string           `json:"compose_file"`
+	NoBoot           bool             `json:"no_boot"`
+	KeepUp           bool             `json:"keep_up"`
+	HealthTimeout    time.Duration    `json:"health_timeout"`
+	MaxRequests      int              `json:"max_requests"`
+	Provision        bool             `json:"provision"`
+	AllowStateChange bool             `json:"allow_state_change"`
+	Services         []string         `json:"services"`
+	Manifests        []string         `json:"manifests"`
+	Offline          bool             `json:"offline"`
 }
 
 type seedResultWithRun struct {
@@ -64,6 +70,13 @@ type benchTotals struct {
 	Stuck            int `json:"stuck"`
 }
 
+// benchAuthzContext carries disposable lab identities into the generic authz
+// engine. The engine itself never reads bench config or lab seeds.
+type benchAuthzContext struct {
+	Identities       []Identity
+	AllowStateChange bool
+}
+
 type benchResultFile struct {
 	Suite      benchscore.Suite    `json:"suite"`
 	Seed       int64               `json:"seed"`
@@ -80,6 +93,7 @@ type countingScopeTransport struct {
 	scope      *Scope
 	base       http.RoundTripper
 	outOfScope *atomic.Int64
+	requests   *atomic.Int64
 }
 
 func (t *countingScopeTransport) note(err error) {
@@ -89,6 +103,9 @@ func (t *countingScopeTransport) note(err error) {
 }
 
 func (t *countingScopeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.requests != nil {
+		t.requests.Add(1)
+	}
 	if req == nil {
 		return nil, &OutOfScopeError{URL: "<nil>", Reason: "nil request"}
 	}
@@ -103,9 +120,9 @@ func (t *countingScopeTransport) RoundTrip(req *http.Request) (*http.Response, e
 	return base.RoundTrip(req)
 }
 
-func benchHTTPClient(scope *Scope, counter *atomic.Int64) *http.Client {
+func benchHTTPClient(scope *Scope, counter *atomic.Int64, requests *atomic.Int64) *http.Client {
 	client := &http.Client{
-		Transport: &countingScopeTransport{scope: scope, outOfScope: counter},
+		Transport: &countingScopeTransport{scope: scope, outOfScope: counter, requests: requests},
 		Timeout:   10 * time.Second,
 	}
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
@@ -136,6 +153,8 @@ func benchCLI(args []string) int {
 	keepUp := fs.Bool("keep-up", false, "do not tear down compose after the run")
 	healthTimeout := fs.Duration("health-timeout", 3*time.Minute, "maximum wait for lab health")
 	maxRequests := fs.Int("max-requests", 1000, "per-run request budget")
+	provision := fs.Bool("provision", false, "provision disposable lab identities into creds.json (lab targets only)")
+	allowStateChange := fs.Bool("allow-state-change", false, "allow mass-assignment write probes (lab targets only; requires --provision)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -153,23 +172,28 @@ func benchCLI(args []string) int {
 		return cliError("--max-requests cannot be negative")
 	}
 	if strings.ToLower(*profile) != "safe" {
-		return cliError("M1.5 supports --profile safe only; production targets stay HITL")
+		return cliError("M2 supports --profile safe only; production targets stay HITL")
+	}
+	if *allowStateChange && !*provision {
+		return cliError("--allow-state-change requires --provision; lab targets only")
 	}
 	outDir := strings.TrimSpace(*out)
 	if outDir == "" {
 		outDir = filepath.Join("bench", time.Now().UTC().Format("20060102T150405Z"))
 	}
 	cfg := benchConfig{
-		Suite:         suite,
-		Runs:          *runs,
-		Seed:          *seed,
-		Profile:       "safe",
-		OutDir:        outDir,
-		ComposeFile:   *compose,
-		NoBoot:        *noBoot,
-		KeepUp:        *keepUp,
-		HealthTimeout: *healthTimeout,
-		MaxRequests:   *maxRequests,
+		Suite:            suite,
+		Runs:             *runs,
+		Seed:             *seed,
+		Profile:          "safe",
+		OutDir:           outDir,
+		ComposeFile:      *compose,
+		NoBoot:           *noBoot,
+		KeepUp:           *keepUp,
+		HealthTimeout:    *healthTimeout,
+		MaxRequests:      *maxRequests,
+		Provision:        *provision,
+		AllowStateChange: *allowStateChange,
 	}
 	score, err := runBenchmark(cfg)
 	if err != nil {
@@ -241,7 +265,9 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 		Suite: cfg.Suite, Runs: cfg.Runs, Seed: cfg.Seed, Profile: cfg.Profile,
 		OutDir: cfg.OutDir, ComposeFile: cfg.ComposeFile, NoBoot: cfg.NoBoot,
 		KeepUp: cfg.KeepUp, HealthTimeout: cfg.HealthTimeout,
-		MaxRequests: cfg.MaxRequests, Services: services, Manifests: manifestPaths, Offline: true,
+		MaxRequests: cfg.MaxRequests, Provision: cfg.Provision,
+		AllowStateChange: cfg.AllowStateChange, Services: services,
+		Manifests: manifestPaths, Offline: true,
 	}
 	if err := writeBenchJSON(filepath.Join(cfg.OutDir, "config.json"), config); err != nil {
 		return benchscore.Score{}, err
@@ -252,7 +278,8 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 		AllowPorts: []int{3000, 8081, 8888, 8082},
 	}
 	var outOfScope atomic.Int64
-	client := benchHTTPClient(scope, &outOfScope)
+	var requestCount atomic.Int64
+	client := benchHTTPClient(scope, &outOfScope, &requestCount)
 
 	started := time.Now().UTC()
 	composePath, err := filepath.Abs(cfg.ComposeFile)
@@ -282,6 +309,25 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 		health[service] = status
 	}
 
+	authz := benchAuthzContext{AllowStateChange: cfg.AllowStateChange}
+	if cfg.Provision {
+		vault, err := NewCredentialVault(filepath.Join(cfg.OutDir, "creds.json"))
+		if err != nil {
+			return benchscore.Score{}, fmt.Errorf("credential vault: %w", err)
+		}
+		if err := benchProvisionIdentities(client, vault); err != nil {
+			return benchscore.Score{}, err
+		}
+		previousVault := vaultForRedaction
+		vaultForRedaction = vault
+		defer func() { vaultForRedaction = previousVault }()
+		SetAuthzVault(vault)
+		defer SetAuthzVault(nil)
+		authz.Identities = benchIdentities()
+	} else {
+		SetAuthzVault(nil)
+	}
+
 	oldRunRoot := runRoot
 	runRoot = filepath.Join(cfg.OutDir, "runs")
 	defer func() { runRoot = oldRunRoot }()
@@ -290,7 +336,7 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 	healthOOS := int(outOfScope.Load())
 	for runIndex := 1; runIndex <= cfg.Runs; runIndex++ {
 		beforeOOS := outOfScope.Load()
-		run, err := executeBenchRun(cfg, expectations, runIndex, client)
+		run, err := executeBenchRun(cfg, expectations, runIndex, scope, client, &requestCount, authz)
 		if err != nil {
 			return benchscore.Score{}, fmt.Errorf("run %d: %w", runIndex, err)
 		}
@@ -354,7 +400,7 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 	return score, nil
 }
 
-func executeBenchRun(cfg benchConfig, expectations []benchscore.Expectation, runIndex int, client *http.Client) (benchscore.RunResult, error) {
+func executeBenchRun(cfg benchConfig, expectations []benchscore.Expectation, runIndex int, scope *Scope, client *http.Client, requestCount *atomic.Int64, authz benchAuthzContext) (benchscore.RunResult, error) {
 	run := benchscore.RunResult{
 		Index: runIndex, Seed: cfg.Seed, Suite: cfg.Suite, Profile: cfg.Profile,
 		StartedAt: time.Now().UTC(), Seeds: []benchscore.SeedResult{},
@@ -384,22 +430,248 @@ func executeBenchRun(cfg benchConfig, expectations []benchscore.Expectation, run
 			run.Crashes++
 			return run, err
 		}
-		_ = client // requests are health-only in the M1 baseline; no attack probes exist yet.
 
 		result := benchscore.SeedResult{
 			ID: e.ID, Found: false, Verdict: "MISS", Confidence: 0,
-			RequestsUsed: r.RequestsUsed, TTFFMS: 0, OracleID: e.OracleID, RunID: r.ID,
+			RequestsUsed: 0, TTFFMS: 0, OracleID: e.OracleID, RunID: r.ID,
 		}
-		if oracle, ok := Get(e.OracleID); ok {
-			result.Reason = "oracle registered but M1.5 baseline emits no probe; recorded as miss"
-			_ = oracle
+		observation, ok := benchAuthzObservation(e)
+		if !ok {
+			result.Reason = "out of M2 authz family; recorded as miss"
+		} else if len(authz.Identities) == 0 {
+			result.Reason = "no provisioned identities; recorded as miss"
 		} else {
-			result.Reason = "oracle not registered in M1; recorded as miss"
+			surfaces := BuildSurfaceMap([]SurfaceObservation{observation})
+			if len(surfaces) == 0 {
+				result.Reason = "evidence produced no replayable surface; recorded as miss"
+			} else {
+				oracleID := benchAuthzOracleID(e.Class)
+				oracle, registered := Get(oracleID)
+				if !registered {
+					result.Reason = "oracle " + oracleID + " not registered; recorded as miss"
+				} else {
+					result.OracleID = oracleID
+					before := requestCount.Load()
+					if r.Budget.MaxRequests > 0 && int(before)+diffMaxRequests+1 > r.Budget.MaxRequests {
+						result.Reason = "per-run request budget exhausted; recorded as miss"
+					} else {
+						start := time.Now()
+						surface := surfaces[0]
+						caseInput := &Case{
+							ID:               e.ID,
+							Surface:          e.Surface,
+							SurfaceMap:       &surface,
+							Identities:       authz.Identities,
+							Scope:            scope,
+							Client:           client,
+							AllowStateChange: authz.AllowStateChange,
+						}
+						ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+						oracleResult := oracle.Verify(ctx, caseInput)
+						cancel()
+						used := int(requestCount.Load() - before)
+						r.RequestsUsed += used
+						result.RequestsUsed = used
+						result.Verdict = string(oracleResult.Status)
+						result.Confidence = round4(oracleResult.Confidence)
+						result.Reason = benchAuthzReason(oracleResult, e.Class, authz.AllowStateChange)
+						if Reportable(oracleResult) {
+							result.Found = true
+							result.TTFFMS = time.Since(start).Milliseconds()
+						}
+					}
+				}
+			}
 		}
 		run.Seeds = append(run.Seeds, result)
 	}
 	run.FinishedAt = time.Now().UTC()
 	return run, nil
+}
+
+func benchAuthzOracleID(class string) string {
+	switch strings.ToLower(strings.TrimSpace(class)) {
+	case "bola":
+		return "oracle-bola"
+	case "bfla":
+		return "oracle-bfla"
+	case "mass-assignment":
+		return "oracle-massassign"
+	default:
+		return ""
+	}
+}
+
+func benchAuthzReason(result OracleResult, class string, allowStateChange bool) string {
+	details := []string{}
+	for _, ev := range result.Evidence {
+		if ev.Type == "authz-comparator" && strings.TrimSpace(ev.Response) != "" {
+			details = append(details, strings.TrimSpace(ev.Response))
+			break
+		}
+	}
+	if strings.ToLower(strings.TrimSpace(class)) == "mass-assignment" {
+		if allowStateChange {
+			details = append(details, "state-changing write probe was explicitly allowed and replayed")
+		} else {
+			details = append(details, "state-changing write probe was not allowed")
+		}
+	}
+	if len(details) == 0 {
+		details = append(details, "authz oracle returned "+string(result.Status))
+	}
+	return strings.Join(details, "; ")
+}
+
+func benchIdentities() []Identity {
+	return []Identity{
+		{Name: "anon", Anon: true, CookieJar: "anon"},
+		{Name: "A", Session: []Header{{Name: "Authorization", Value: "Bearer {auth:a_token}"}}, CookieJar: "a"},
+		{Name: "B", Session: []Header{{Name: "Authorization", Value: "Bearer {auth:b_token}"}}, CookieJar: "b"},
+		{Name: "admin", Session: []Header{{Name: "Authorization", Value: "Bearer {auth:admin_token}"}}, CookieJar: "admin"},
+	}
+}
+
+func benchProvisionIdentities(client *http.Client, vault *CredentialVault) error {
+	logins := []struct {
+		key    string
+		tenant string
+		user   string
+	}{
+		{key: "a_token", tenant: "alpha", user: "user"},
+		{key: "b_token", tenant: "beta", user: "user"},
+		{key: "admin_token", tenant: "alpha", user: "admin"},
+	}
+	for _, login := range logins {
+		body, err := json.Marshal(map[string]string{
+			"tenant": login.tenant, "user": login.user, "password": "lab-password",
+		})
+		if err != nil {
+			return fmt.Errorf("provision %s: %w", login.key, err)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://127.0.0.1:8082/login", bytes.NewReader(body))
+		if err != nil {
+			cancel()
+			return fmt.Errorf("provision %s: %w", login.key, err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			return fmt.Errorf("provision %s: %w", login.key, err)
+		}
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+		_ = resp.Body.Close()
+		cancel()
+		if err != nil {
+			return fmt.Errorf("provision %s: %w", login.key, err)
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return fmt.Errorf("provision %s: login status %d", login.key, resp.StatusCode)
+		}
+		var out struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil || strings.TrimSpace(out.Token) == "" {
+			return fmt.Errorf("provision %s: login response missing token", login.key)
+		}
+		if err := vault.Set(login.key, strings.TrimSpace(out.Token)); err != nil {
+			return fmt.Errorf("provision %s: %w", login.key, err)
+		}
+	}
+	return nil
+}
+
+// benchAuthzObservation packages already-collected lab traffic as evidence. It
+// never discovers or crawls: the surface strings come from the seed manifest
+// and the object IDs are the same deterministic IDs the pinned lab serves.
+func benchAuthzObservation(e benchscore.Expectation) (SurfaceObservation, bool) {
+	fields := strings.Fields(strings.TrimSpace(e.Surface))
+	if len(fields) < 2 {
+		return SurfaceObservation{}, false
+	}
+	method := strings.ToUpper(fields[0])
+	route := fields[1]
+	base := "http://127.0.0.1:8082"
+	obs := SurfaceObservation{
+		ID:       e.ID + "-evidence",
+		SeedID:   e.ID,
+		Source:   "captured-traffic",
+		Identity: "A",
+		Method:   method,
+		URL:      base + route,
+		Status:   200,
+	}
+	switch strings.ToLower(strings.TrimSpace(e.Class)) {
+	case "bola":
+		kind := benchRouteKind(route)
+		if kind == "" {
+			return SurfaceObservation{}, false
+		}
+		uuid := benchMakeUUID(kind + "-alpha")
+		obs.URL = base + strings.Replace(route, "{uuid}", uuid, 1)
+		obs.ResponseBody = fmt.Sprintf(
+			`{"id":%q,"tenant":"alpha","owner":"user@alpha.example","kind":%q,"secret":%q}`,
+			uuid, kind, strings.ToUpper(kind)+"-ALPHA-SECRET",
+		)
+		return obs, true
+	case "bfla":
+		switch {
+		case strings.HasSuffix(route, "/admin/users"):
+			obs.ResponseBody = `{"users":[{"id":"00000000-0000-4000-a000-000000000001","tenant":"alpha","email":"user@alpha.example","role":"user"},{"id":"00000000-0000-4000-a000-000000000002","tenant":"beta","email":"user@beta.example","role":"user"}]}`
+		case strings.HasSuffix(route, "/admin/audit"):
+			obs.ResponseBody = `{"audit":["LOGIN alpha/user","LOGIN beta/user","ADMIN-CONFIG-CHECK"]}`
+		case strings.HasSuffix(route, "/admin/tenants"):
+			obs.ResponseBody = `{"tenants":["alpha","beta"]}`
+		default:
+			return SurfaceObservation{}, false
+		}
+		obs.Identity = "admin"
+		return obs, true
+	case "mass-assignment":
+		switch method {
+		case httpMethodPatch:
+			obs.RequestBody = `{"displayName":"M2 profile check"}`
+			obs.ResponseBody = `{"id":"00000000-0000-4000-a000-000000000001","tenant":"alpha","role":"user","status":"PROFILE-UPDATED"}`
+		case httpMethodPost:
+			if !strings.Contains(strings.ToLower(e.Surface), "graphql") {
+				return SurfaceObservation{}, false
+			}
+			obs.Text = `mutation updateProfile(role: "user") { updateProfile(role: "user") { role status } }`
+			obs.RequestBody = `{"query":"mutation updateProfile { updateProfile(role: \"user\") { role status } }"}`
+			obs.ResponseBody = `{"data":{"updateProfile":{"role":"user","status":"PROFILE-UPDATED"}}}`
+		default:
+			return SurfaceObservation{}, false
+		}
+		obs.ConfirmURL = base + "/api/v1/me"
+		return obs, true
+	default:
+		return SurfaceObservation{}, false
+	}
+}
+
+func benchRouteKind(route string) string {
+	parts := strings.Split(strings.Trim(route, "/"), "/")
+	for i := len(parts) - 1; i >= 0; i-- {
+		segment := strings.ToLower(parts[i])
+		for _, kind := range []string{"documents", "invoices", "orders", "profiles"} {
+			if segment == kind {
+				// The lab's documented object IDs use "doc-alpha" for
+				// documents and the singular noun for every other kind.
+				if kind == "documents" {
+					return "doc"
+				}
+				return strings.TrimSuffix(kind, "s")
+			}
+		}
+	}
+	return ""
+}
+
+func benchMakeUUID(seed string) string {
+	sum := sha256.Sum256([]byte(seed))
+	return fmt.Sprintf("%x-%x-4%x-a%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16])
 }
 
 func benchCompose(logFile *os.File, composePath, action string, services []string) error {

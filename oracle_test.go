@@ -38,13 +38,22 @@ func TestReportableBoundary(t *testing.T) {
 }
 
 func TestOracleRegistry(t *testing.T) {
-	ids := OracleIDs()
-	if len(ids) != 2 || ids[0] != "oracle-reflection" || ids[1] != "oracle-status-diff" {
-		t.Fatalf("unexpected reference oracles: %v", ids)
+	required := []string{
+		"oracle-reflection", "oracle-status-diff",
+		"oracle-ownership", "oracle-bola", "oracle-func-authz", "oracle-bfla",
+		"oracle-massassign", "oracle-mass-assignment",
 	}
+	ids := OracleIDs()
+	registered := map[string]bool{}
 	for _, id := range ids {
+		registered[id] = true
 		if _, ok := Get(id); !ok {
 			t.Fatalf("Get(%q) missing", id)
+		}
+	}
+	for _, id := range required {
+		if !registered[id] {
+			t.Fatalf("required oracle %q not registered; got %v", id, ids)
 		}
 	}
 }

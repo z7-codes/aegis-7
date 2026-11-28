@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"regexp"
 	"sort"
 	"strings"
@@ -39,13 +40,18 @@ type OracleResult struct {
 // reflection-style oracles look for; Baseline holds the unmodified response
 // used for differential oracles.
 type Case struct {
-	ID       string `json:"id,omitempty"`
-	Surface  string `json:"surface"`
-	Request  string `json:"request"`
-	Response string `json:"response"`
-	Payload  string `json:"payload,omitempty"`
-	Identity string `json:"identity,omitempty"`
-	Baseline string `json:"baseline,omitempty"`
+	ID               string       `json:"id,omitempty"`
+	Surface          string       `json:"surface"`
+	Request          string       `json:"request"`
+	Response         string       `json:"response"`
+	Payload          string       `json:"payload,omitempty"`
+	Identity         string       `json:"identity,omitempty"`
+	Baseline         string       `json:"baseline,omitempty"`
+	SurfaceMap       *Surface     `json:"surface_map,omitempty"`
+	Identities       []Identity   `json:"identities,omitempty"`
+	Scope            *Scope       `json:"-"`
+	Client           *http.Client `json:"-"`
+	AllowStateChange bool         `json:"allow_state_change,omitempty"`
 }
 
 // Oracle verifies one narrow, deterministic property. Oracles never perform
