@@ -434,6 +434,39 @@ func TestSourceURLPlaybookRequiresRepository(t *testing.T) {
 	}
 }
 
+func TestRepoRawFileIsScopeBound(t *testing.T) {
+	tool := &ToolDef{
+		Name: "repo-raw-file", Binary: "curl",
+		ArgsTemplate: []string{"-sS", "{rawurl}"}, Enabled: true,
+	}
+	scope := []string{"source:https://github.com/ESA"}
+	sourceTask := &Task{Kind: "source", Scope: scope}
+	params := map[string]string{"url": "https://github.com/ESA/ESA-Website", "repoPath": ".github/workflows/ci.yml"}
+	args, err := buildArgs(tool, params, sourceTask, Engagement{Username: "z7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "https://raw.githubusercontent.com/ESA/ESA-Website/HEAD/.github/workflows/ci.yml"
+	if args[len(args)-1] != want {
+		t.Fatalf("unexpected raw file URL: %s", args[len(args)-1])
+	}
+	if err := checkLocalSafety(args, params, scope); err != nil {
+		t.Fatalf("valid source file rejected: %v", err)
+	}
+	for _, bad := range []map[string]string{
+		{"url": "https://github.com/ESA/ESA-Website", "repoPath": "../../etc/passwd"},
+		{"url": "https://github.com/other/repo", "repoPath": "README.md"},
+		{"url": "https://github.com/ESA", "repoPath": "README.md"},
+	} {
+		if _, err := buildArgs(tool, bad, sourceTask, Engagement{Username: "z7"}); err == nil {
+			t.Errorf("unsafe source file params accepted: %v", bad)
+		}
+	}
+	if err := checkSourceURL("https://github.com/other/repo", scope); err == nil {
+		t.Fatal("out-of-scope repository accepted")
+	}
+}
+
 func TestLocalTargetSafety(t *testing.T) {
 	scope := []string{"local:android"}
 	good := map[string]string{"path": "/home/z7/test.apk", "outdir": "/tmp/opencode/aegis-apk"}

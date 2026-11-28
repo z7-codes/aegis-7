@@ -43,6 +43,7 @@ func detectTools(tools []*ToolDef) (found int) {
 
 var placeholderRe = regexp.MustCompile(`\{([a-z_][a-z0-9_]*)\}`)
 var headerNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+var sourceRepoPathRe = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_./-]{0,255}$`)
 
 // validateHeader keeps custom curl headers safe: no CRLF injection, no curl
 // file-expansion, and no host/proxy override that could redirect the request.
@@ -67,7 +68,7 @@ func validateHeader(v string) error {
 	return nil
 }
 
-func buildArgs(t *ToolDef, params map[string]string, _ *Task, eng Engagement) ([]string, error) {
+func buildArgs(t *ToolDef, params map[string]string, task *Task, eng Engagement) ([]string, error) {
 	bin := t.Binary
 	if t.Path != "" {
 		bin = t.Path
@@ -94,6 +95,29 @@ func buildArgs(t *ToolDef, params map[string]string, _ *Task, eng Engagement) ([
 				if strings.ContainsAny(v, "\r\n\x00") || strings.HasPrefix(strings.TrimSpace(v), "@") {
 					return nil, fmt.Errorf("unsafe %s parameter for tool %s: control characters or curl @file expansion", key, t.Name)
 				}
+			case "rawurl":
+				src := strings.TrimSpace(params["url"])
+				u, err := url.Parse(src)
+				if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+					return nil, fmt.Errorf("unsafe source URL for tool %s", t.Name)
+				}
+				if !sourceHosts[strings.ToLower(u.Hostname())] {
+					return nil, fmt.Errorf("source host %s is not an allowed code host", u.Hostname())
+				}
+				if task != nil && isLocalTargetKind(task.Kind) {
+					if err := checkSourceURL(src, task.Scope); err != nil {
+						return nil, err
+					}
+				}
+				parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+				if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+					return nil, fmt.Errorf("tool %s requires an explicit owner/repository source URL", t.Name)
+				}
+				repoPath := strings.TrimSpace(params["repoPath"])
+				if !sourceRepoPathRe.MatchString(repoPath) || strings.Contains(repoPath, "..") {
+					return nil, fmt.Errorf("unsafe repoPath for tool %s: use a repo-relative file path without traversal", t.Name)
+				}
+				v = "https://raw.githubusercontent.com/" + parts[0] + "/" + parts[1] + "/HEAD/" + repoPath
 			default:
 				v = params[key]
 			}
@@ -283,6 +307,11 @@ func checkLocalSafety(argv []string, params map[string]string, scope []string) e
 	if raw, ok := params["url"]; ok && strings.TrimSpace(raw) != "" {
 		if err := checkSourceURL(raw, scope); err != nil {
 			return err
+		}
+	}
+	if raw, ok := params["repoPath"]; ok && strings.TrimSpace(raw) != "" {
+		if !sourceRepoPathRe.MatchString(raw) || strings.Contains(raw, "..") {
+			return fmt.Errorf("unsafe repoPath: use a repo-relative file path without traversal")
 		}
 	}
 	for _, key := range []string{"path", "outdir"} {

@@ -227,8 +227,8 @@ decision. `POST /api/targets/batch` ingests multiple inputs in one call, and
 Suggested tool families include `subfinder`, `dnsx`, `curl-crtsh`, `httpx`, `nmap-lab`,
 `browser-dom`, `file-inspect`, `archive-list`, `binary-strings`, `apk-decompile`,
 `adb-devices`, `adb-properties`, `adb-packages`, `ios-device-info`, `git-status-path`,
-`repo-ls-remote`, `trufflehog`, `semgrep`, `http-post-json-identified`, `http-get-bearer` and
-`http-post-json-bearer`. A listed
+`repo-ls-remote`, `repo-raw-file`, `trufflehog`, `semgrep`, `http-post-json-identified`,
+`http-get-bearer` and `http-post-json-bearer`. A listed
 GitHub/GitLab organization URL is classified as `source`, not as a generic web URL, but it produces no
 automatic Git command; an explicit repository URL is required and its read-only ref listing is scoped
 to that exact source path. AEGIS-7 refuses to
