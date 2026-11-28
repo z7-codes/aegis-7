@@ -95,6 +95,13 @@ func buildArgs(t *ToolDef, params map[string]string, task *Task, eng Engagement)
 				if strings.ContainsAny(v, "\r\n\x00") || strings.HasPrefix(strings.TrimSpace(v), "@") {
 					return nil, fmt.Errorf("unsafe %s parameter for tool %s: control characters or curl @file expansion", key, t.Name)
 				}
+			case "format":
+				v = params[key]
+				switch v {
+				case "user-input", "full-prompt", "burp", "document":
+				default:
+					return nil, fmt.Errorf("unsafe format %q for tool %s: use user-input, full-prompt, burp or document", v, t.Name)
+				}
 			case "rawurl":
 				src := strings.TrimSpace(params["url"])
 				u, err := url.Parse(src)
@@ -270,6 +277,13 @@ func checkSafety(argv []string, params map[string]string, scope, exclusions []st
 			}
 		}
 	}
+	// Local-only tools (for example spikee-generate) may be attached to a web
+	// task, so their seed path still needs the shared filesystem check.
+	if raw, ok := params["seedfolder"]; ok && strings.TrimSpace(raw) != "" {
+		if err := validateSafeLocalPath("seedfolder", raw); err != nil {
+			return err
+		}
+	}
 	if len(scope) == 0 {
 		return errors.New("no scope defined on task; refusing tool proposal")
 	}
@@ -295,6 +309,29 @@ var forbiddenLocalPaths = []string{
 	".aws/", ".ssh/", ".kube/", "id_rsa", "credentials",
 }
 
+// validateSafeLocalPath is shared by network and local tasks so a local-only
+// tool cannot escape its filesystem boundary just because it is attached to a
+// web-scoped task.
+func validateSafeLocalPath(key, raw string) error {
+	if strings.ContainsAny(raw, "\r\n\x00") {
+		return fmt.Errorf("unsafe %s parameter: control characters", key)
+	}
+	p, err := filepath.Abs(filepath.Clean(raw))
+	if err != nil {
+		return fmt.Errorf("invalid %s parameter: %w", key, err)
+	}
+	lower := strings.ToLower(p)
+	if lower == "/" {
+		return fmt.Errorf("unsafe %s parameter: filesystem root", key)
+	}
+	for _, bad := range forbiddenLocalPaths {
+		if strings.Contains(lower, bad) {
+			return fmt.Errorf("blocked by safety policy: %q", bad)
+		}
+	}
+	return nil
+}
+
 // checkLocalSafety applies the same forbidden-argument policy to non-network
 // targets and validates local paths, device identifiers and model names.
 func checkLocalSafety(argv []string, params map[string]string, scope []string) error {
@@ -314,26 +351,13 @@ func checkLocalSafety(argv []string, params map[string]string, scope []string) e
 			return fmt.Errorf("unsafe repoPath: use a repo-relative file path without traversal")
 		}
 	}
-	for _, key := range []string{"path", "outdir"} {
+	for _, key := range []string{"path", "outdir", "seedfolder"} {
 		raw, ok := params[key]
 		if !ok || strings.TrimSpace(raw) == "" {
 			continue
 		}
-		if strings.ContainsAny(raw, "\r\n\x00") {
-			return fmt.Errorf("unsafe %s parameter: control characters", key)
-		}
-		p, err := filepath.Abs(filepath.Clean(raw))
-		if err != nil {
-			return fmt.Errorf("invalid %s parameter: %w", key, err)
-		}
-		lower := strings.ToLower(p)
-		if lower == "/" {
-			return fmt.Errorf("unsafe %s parameter: filesystem root", key)
-		}
-		for _, bad := range forbiddenLocalPaths {
-			if strings.Contains(lower, bad) {
-				return fmt.Errorf("blocked by safety policy: %q", bad)
-			}
+		if err := validateSafeLocalPath(key, raw); err != nil {
+			return err
 		}
 	}
 	if raw, ok := params["device"]; ok && strings.TrimSpace(raw) != "" {
@@ -489,6 +513,9 @@ func addAssetLocked(st *State, a *Asset) bool {
 	return true
 }
 
+// csprecon is deliberately absent: a CSP allow-list describes domains a site
+// trusts, not assets the operator is authorized to test. Its output is kept as
+// a research note and is never promoted into the asset graph or scope.
 var assetDiscoveryNames = []string{
 	"subfinder", "dnsx", "dig", "curl-crtsh", "nmap", "httpx", "ffuf", "feroxbuster",
 	"nuclei", "http-get-identified", "http-get-identified-custom", "http-get-identified-custom2",

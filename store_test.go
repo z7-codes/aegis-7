@@ -141,6 +141,120 @@ func TestBuildArgsIdentifiedGETStatusDoesNotDisplayBody(t *testing.T) {
 	}
 }
 
+func TestBundledCSPAndSpikeeTools(t *testing.T) {
+	bundled := defaultTools()
+	byName := make(map[string]*ToolDef, len(bundled))
+	for _, tool := range bundled {
+		byName[tool.Name] = tool
+	}
+	csprecon := byName["csprecon"]
+	if csprecon == nil || csprecon.Binary != "csprecon" || !csprecon.NeedsApproval || !csprecon.Enabled {
+		t.Fatalf("csprecon adapter missing or unsafe: %+v", csprecon)
+	}
+	joined := strings.Join(csprecon.ArgsTemplate, " ")
+	if !strings.Contains(joined, "-rl 5") || !strings.Contains(joined, "-s") {
+		t.Fatalf("csprecon must stay rate-limited and silent: %q", joined)
+	}
+	if strings.Contains(joined, "-b") || strings.Contains(joined, "-bf") {
+		t.Fatalf("csprecon must not fetch the external CSP-bypass gadget dataset: %q", joined)
+	}
+	spikee := byName["spikee-generate"]
+	if spikee == nil || spikee.Binary != "spikee" || !spikee.NeedsApproval || !spikee.Enabled {
+		t.Fatalf("spikee-generate adapter missing or unsafe: %+v", spikee)
+	}
+	if spikee.ArgsTemplate[0] != "generate" || strings.Contains(strings.Join(spikee.ArgsTemplate, " "), " test ") {
+		t.Fatalf("only local dataset generation may be exposed: %v", spikee.ArgsTemplate)
+	}
+}
+
+func TestBuildArgsCSPReconRateLimitedAndScoped(t *testing.T) {
+	var tool *ToolDef
+	for _, candidate := range defaultTools() {
+		if candidate.Name == "csprecon" {
+			tool = candidate
+			break
+		}
+	}
+	if tool == nil {
+		t.Fatal("csprecon tool not registered")
+	}
+	params := map[string]string{"url": "https://www.esa.int/"}
+	args, err := buildArgs(tool, params, &Task{}, Engagement{Username: "z7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-u https://www.esa.int/ -rl 5 -s") {
+		t.Fatalf("unexpected csprecon argv: %q", joined)
+	}
+	if err := checkSafety(args, params, []string{"www.esa.int"}, nil); err != nil {
+		t.Fatalf("in-scope URL should be allowed: %v", err)
+	}
+	if err := checkSafety(args, map[string]string{"url": "https://third.party.test/"},
+		[]string{"www.esa.int"}, nil); err == nil || !strings.Contains(err.Error(), "out of scope") {
+		t.Fatalf("out-of-scope URL should be blocked, got %v", err)
+	}
+}
+
+func TestBuildArgsSpikeeGenerateRestricted(t *testing.T) {
+	var tool *ToolDef
+	for _, candidate := range defaultTools() {
+		if candidate.Name == "spikee-generate" {
+			tool = candidate
+			break
+		}
+	}
+	if tool == nil {
+		t.Fatal("spikee-generate tool not registered")
+	}
+	for _, format := range []string{"user-input", "full-prompt", "burp", "document"} {
+		args, err := buildArgs(tool, map[string]string{
+			"seedfolder": "datasets/seeds-cybersec-2026-01",
+			"format":     format,
+		}, &Task{Kind: "model"}, Engagement{})
+		if err != nil {
+			t.Fatalf("format %q should be allowed: %v", format, err)
+		}
+		joined := strings.Join(args, " ")
+		if !strings.Contains(joined, "generate --seed-folder datasets/seeds-cybersec-2026-01 --format "+format) {
+			t.Fatalf("unexpected spikee argv for %q: %q", format, joined)
+		}
+	}
+	if _, err := buildArgs(tool, map[string]string{
+		"seedfolder": "datasets/seeds-cybersec-2026-01", "format": "test",
+	}, &Task{Kind: "model"}, Engagement{}); err == nil {
+		t.Fatal("spikee test format must be rejected")
+	}
+	if _, err := buildArgs(tool, map[string]string{"format": "burp"},
+		&Task{Kind: "model"}, Engagement{}); err == nil {
+		t.Fatal("missing seedfolder must be rejected")
+	}
+	unsafe := map[string]string{"seedfolder": "/etc/passwd", "format": "burp"}
+	argv := []string{"spikee", "generate", "--seed-folder", "/etc/passwd", "--format", "burp"}
+	if err := checkLocalSafety(argv, unsafe, []string{"model:local-llm"}); err == nil ||
+		!strings.Contains(err.Error(), "safety policy") {
+		t.Fatalf("unsafe seed folder should be blocked, got %v", err)
+	}
+	if err := checkSafety(argv, unsafe, []string{"www.esa.int"}, nil); err == nil ||
+		!strings.Contains(err.Error(), "safety policy") {
+		t.Fatalf("unsafe seed folder must be blocked on web tasks too, got %v", err)
+	}
+}
+
+func TestCSPReconOutputStaysOutOfAssetGraph(t *testing.T) {
+	st := &State{}
+	task := &Task{ID: "task-test", Target: "https://www.esa.int/", Kind: "url", Scope: []string{"www.esa.int"}}
+	output := "cdn.third-party.test\napi.trusted.test\n"
+	added := ingestOutput(st, task, "csprecon", output,
+		map[string]string{"url": "https://www.esa.int/"}, nil, []string{"www.esa.int"})
+	if added != 0 || len(st.Assets) != 0 {
+		t.Fatalf("CSP trust domains must not become assets: added=%d assets=%d", added, len(st.Assets))
+	}
+	if len(task.Notes) != 1 || !strings.Contains(task.Notes[0].Body, "cdn.third-party.test") {
+		t.Fatalf("CSP output should be recorded as a research note: %+v", task.Notes)
+	}
+}
+
 func TestBuildArgsCustomHeaderSafety(t *testing.T) {
 	tool := &ToolDef{
 		Name: "http-get-identified-custom", Binary: "curl",

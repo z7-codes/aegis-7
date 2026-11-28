@@ -91,9 +91,10 @@ Nothing is sent anywhere except your own local console. Bodies are capped (defau
 
 ## Tools registry
 
-`tools.json` ships with adapters for `subfinder`, `dnsx`, `dig`, `httpx`, `ffuf`,
-`feroxbuster`, `nuclei`, `nmap` (lab-only), `curl`, `jq`, `python3`, `semgrep`,
-`trufflehog`, `git`, `whoami`, `uname`.
+`tools.json` ships with adapters for `subfinder`, `dnsx`, `dig`, `curl-crtsh`,
+`httpx`, `ffuf`, `feroxbuster`, `nuclei`, `nmap` (lab-only), `curl`, `jq`,
+`python3`, `semgrep`, `trufflehog`, `git`, `whoami`, `uname`, `csprecon` and
+`spikee-generate`.
 
 At startup AEGIS-7 scans `PATH` and marks each tool **DETECTED** or **MISSING**.
 
@@ -105,7 +106,8 @@ binary: mytool
 args template: -d {domain} -silent
 ```
 
-Supported placeholders: `{domain}`, `{url}`, `{host}`, `{path}`, `{wordlist}`.
+Supported placeholders: `{domain}`, `{url}`, `{host}`, `{path}`, `{wordlist}`,
+`{seedfolder}` and `{format}`.
 
 Flow:
 
@@ -190,6 +192,28 @@ Chromium and stores the resulting DOM. It is still a read-only, scope-checked to
 autonomous scanner. It is useful for seeing whether a SPA actually boots and which routes
 it mounts, but it cannot invent an API when the origin returns its error document for every
 script request. That was the case for the bpost e-tracker production asset.
+
+### Passive CSP trust-domain mapping and local AI payload generation
+
+`csprecon` reads the Content Security Policy of one explicitly scoped URL and extracts
+the domains that policy trusts. AEGIS-7 exposes it as `csprecon -u {url} -rl 5 -s`: one
+read, capped at 5 requests/second, always approval-gated. The `-b`/`-bf` gadget-dataset
+options are deliberately not exposed because they fetch external data at runtime.
+`csprecon` cannot set VDP identification headers; use it only where passive CSP reads
+without custom headers are permitted, otherwise inspect the CSP from an identified
+`http-head-identified` response manually.
+
+CSP-listed domains are **observed trust relationships, not authorized assets**. Their
+output is recorded as a research note and is never promoted into the asset graph or
+treated as in scope. Do not probe those hosts unless they are independently listed in the
+program scope.
+
+`spikee-generate` exposes only `spikee generate --seed-folder {seedfolder} --format
+{format}`, with `format` restricted to `user-input`, `full-prompt`, `burp` or `document`.
+It creates a prompt-injection dataset locally; the Burp-compatible TXT can be loaded into
+Intruder as a simple-list payload set. No `spikee test`, dynamic-attack or provider call
+is exposed, so generation sends **no** requests to any target. Seed folders are validated
+against the local forbidden-path policy and every generation requires an approval decision.
 
 ### Universal target ingestion
 
