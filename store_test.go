@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -647,6 +649,28 @@ func TestIngestSkipsExcludedAssets(t *testing.T) {
 	}
 	if !foundNote {
 		t.Fatal("skipped assets should be recorded as a limitation note")
+	}
+}
+
+func TestToolOutputArtifactSanitizesIDs(t *testing.T) {
+	dir := t.TempDir()
+	s := &Store{path: filepath.Join(dir, "state.json")}
+	path, err := s.saveOutputArtifact("../task/../../approval", "a:b*c", "full output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(filepath.Dir(path)) != dir {
+		t.Fatalf("artifact escaped state directory: %s", path)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != "full output" {
+		t.Fatalf("unexpected artifact content: %q", b)
+	}
+	if safeArtifactID("") != "unknown" {
+		t.Fatal("empty ID must not produce an empty filename")
 	}
 }
 

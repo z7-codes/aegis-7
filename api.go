@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -81,6 +82,7 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 	mux.HandleFunc("POST /api/tools", srv.addTool)
 	mux.HandleFunc("POST /api/tools/propose", srv.proposeTool)
 	mux.HandleFunc("POST /api/tools/run", srv.runTool)
+	mux.HandleFunc("GET /api/tools/artifact/{approvalId}", srv.getToolArtifact)
 
 	mux.HandleFunc("POST /api/assets/sync", srv.syncAssets)
 	mux.HandleFunc("GET /api/assets", srv.listAssets)
@@ -902,10 +904,12 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 	// Redact before any of it reaches state, notes, evidence or the API response.
 	stdout = redactSecrets(stdout)
 	stderr = redactSecrets(stderr)
-	output := stdout
-	if strings.TrimSpace(output) == "" {
-		output = stderr
+	output := strings.TrimSpace(stdout)
+	if output == "" {
+		output = strings.TrimSpace(stderr)
 	}
+	fullOutput := output
+	artifactPath, artifactErr := s.store.saveOutputArtifact(taskID, in.ApprovalID, fullOutput)
 
 	var result ToolCall
 	err = s.store.Update(func(st *State) error {
@@ -927,9 +931,14 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		if runErr != nil {
 			call.Status = "failed"
 		}
-		call.ExitCode, call.Truncated = code, truncated
+		call.ExitCode = code
+		call.Truncated = truncated || len(fullOutput) > 10000
 		call.DurationMS = elapsed.Milliseconds()
-		call.Result = truncate(strings.TrimSpace(output), 10000)
+		call.Result = truncate(fullOutput, 10000)
+		call.OutputFile = artifactPath
+		if artifactErr != nil {
+			t.Notes = append(t.Notes, Note{ID: newID("note"), Author: "tool:artifact", Kind: "observation", Body: "Full output artifact could not be saved: " + artifactErr.Error(), At: now()})
+		}
 		if strings.TrimSpace(stderr) != "" {
 			t.Notes = append(t.Notes, Note{ID: newID("note"), Author: "tool:stderr", Kind: "observation", Body: truncate(stderr, 4000), At: now()})
 		}
@@ -960,6 +969,40 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 type assetInput struct {
 	Host, Port, Protocol, URL, Method, Value, Type, Label, Source string
 	Links                                                         []string
+}
+
+// getToolArtifact returns the complete redacted output for one approved call.
+// The lookup goes through the stored approval/call record, so callers cannot
+// choose arbitrary filesystem paths.
+func (s *Server) getToolArtifact(w http.ResponseWriter, r *http.Request) {
+	approvalID := r.PathValue("approvalId")
+	var path string
+	s.store.View(func(st *State) {
+		a := findApproval(st, approvalID)
+		if a == nil {
+			return
+		}
+		t := findTask(st, a.TaskID)
+		if t == nil {
+			return
+		}
+		for i := range t.ToolCalls {
+			if t.ToolCalls[i].ApprovalID == approvalID {
+				path = t.ToolCalls[i].OutputFile
+				return
+			}
+		}
+	})
+	if path == "" {
+		apiError(w, 404, "tool output artifact not found")
+		return
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		apiError(w, 404, "tool output artifact unavailable")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"approvalId": approvalID, "output": string(b)})
 }
 
 func (s *Server) syncAssets(w http.ResponseWriter, r *http.Request) {
