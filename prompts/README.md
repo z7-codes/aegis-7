@@ -39,6 +39,14 @@ the local AEGIS-7 console. No paid AI, no vendor code, no proprietary prompt cop
 > notes me likhein, coordinator draft finding banaye. Koi bhi command propose karo,
 > execute mat karo."
 
+## Architecture spec
+
+- `apex-engineer.md` — target architecture for the engine, scope gate, oracle layer,
+  modules, CLI and quality gates (M1–M6). This is a **design document**, not an active
+  overlay. It does not weaken approval gates: autonomous or state-changing execution stays
+  disabled for production targets and is only evaluated in local labs under a human-owned
+  throwaway account.
+
 ## Safety reminder
 
 Duplicate status cannot be verified against private program databases. AEGIS-7 reports
