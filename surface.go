@@ -140,7 +140,7 @@ var (
 	staticRE          = regexp.MustCompile(`(?i)(?:\.(?:css|js|mjs|map|png|jpe?g|gif|svg|webp|ico|woff2?|ttf)(?:$|\?)|^/(?:static|assets|favicon|robots|sitemap)(?:/|$))`)
 	marketingRE       = regexp.MustCompile(`(?i)(?:utm_|campaign|tracking|analytics|advert|marketing|pixel|beacon)`)
 	lowValueRE        = regexp.MustCompile(`(?i)(?:^|/)(?:healthz?|version|changelog|favicon\.ico|robots\.txt|sitemap\.xml)(?:$|[/?])`)
-	objectPathRE      = regexp.MustCompile(`(?i)(?:/|^)(?:documents?|invoices?|orders?|profiles?|users?|accounts?|tenants?|resources?|objects?|reports?|items?|tickets?|bookings?)(?:/|$)`)
+	objectPathRE      = regexp.MustCompile(`(?i)(?:/|^|_|-)(?:documents?|invoices?|orders?|profiles?|users?|accounts?|tenants?|resources?|objects?|reports?|items?|tickets?|bookings?)(?:/|_|-|$)`)
 	identityRE        = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:auth|login|logout|session|token|identity|me|profile|user|account|password|credential|register)(?:[^a-z]|$)`)
 	adminRE           = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:admin|internal|manage|management|staff|privileged)(?:[^a-z]|$)`)
 	debugRE           = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:debug|actuator|swagger|openapi|graphiql|introspection)(?:[^a-z]|$)|/__debug`)

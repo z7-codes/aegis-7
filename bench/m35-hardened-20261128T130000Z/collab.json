@@ -1,0 +1,10 @@
+{
+  "subdomain": "f8f26d63189c0812.aegis-collab.lab",
+  "domain": "aegis-collab.lab",
+  "http_url": "http://127.0.0.1:8083",
+  "callback_url": "http://host.docker.internal:8083",
+  "http_port": 8083,
+  "log_path": "bench/m35-hardened-20261128T130000Z/collab.jsonl",
+  "dns_config": "bench/m35-hardened-20261128T130000Z/dnsmasq.conf",
+  "started_at": "2026-11-28T13:31:53.172Z"
+}

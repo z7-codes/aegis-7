@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 type m3Fixture struct {
@@ -16,11 +17,12 @@ type m3Fixture struct {
 }
 
 type m3FixtureCase struct {
-	Name   string    `json:"name"`
-	Oracle string    `json:"oracle,omitempty"`
-	Expect Verdict   `json:"expect"`
-	Token  string    `json:"token,omitempty"`
-	Probes []M3Probe `json:"probes"`
+	Name       string      `json:"name"`
+	Oracle     string      `json:"oracle,omitempty"`
+	Expect     Verdict     `json:"expect"`
+	Token      string      `json:"token,omitempty"`
+	Probes     []M3Probe   `json:"probes"`
+	CollabHits []CollabHit `json:"collab_hits,omitempty"`
 }
 
 func TestM3GoldenFixtures(t *testing.T) {
@@ -66,13 +68,40 @@ func TestM3GoldenFixtures(t *testing.T) {
 						probes[i].Response = strings.ReplaceAll(probes[i].Response, "{{PAYLOAD}}", payload)
 						probes[i].Response = strings.ReplaceAll(probes[i].Response, "{{ESCAPED_PAYLOAD}}", html.EscapeString(payload))
 					}
+					dataDir := t.TempDir()
+					var collabConfig *CollabConfig
+					if len(tc.CollabHits) > 0 {
+						logPath := filepath.Join(dataDir, "collab.jsonl")
+						collabConfig = &CollabConfig{
+							Subdomain: "fixture.aegis-collab.lab",
+							LogPath:   logPath,
+						}
+						lines := []string{}
+						for _, hit := range tc.CollabHits {
+							if hit.Subdomain == "" {
+								hit.Subdomain = collabConfig.Subdomain
+							}
+							if hit.Time.IsZero() {
+								hit.Time = time.Now().UTC().Truncate(time.Millisecond)
+							}
+							b, err := json.Marshal(hit)
+							if err != nil {
+								t.Fatalf("marshal fixture hit: %v", err)
+							}
+							lines = append(lines, string(b))
+						}
+						if err := os.WriteFile(logPath, []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+							t.Fatalf("write fixture collab log: %v", err)
+						}
+					}
 					c := &Case{
 						ID:               family + "/" + tc.Name,
 						Surface:          "http://surface.invalid/probe",
 						AllowStateChange: true,
 						M3: &M3Context{
-							DataDir:      t.TempDir(),
+							DataDir:      dataDir,
 							PayloadToken: token,
+							Collab:       collabConfig,
 							Probes:       probes,
 						},
 					}

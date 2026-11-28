@@ -49,11 +49,11 @@ func TestCollabHitCapture(t *testing.T) {
 		t.Fatalf("GET collaborator: %v", err)
 	}
 	_ = resp.Body.Close()
-	hit, ok := WaitForHit(c.Config.LogPath, c.Config.Subdomain, "TOKEN-123", time.Second)
+	hit, ok := WaitForHit(c.Config.LogPath, c.Config.Subdomain, "TOKEN-123", "", time.Second)
 	if !ok {
 		t.Fatal("collaborator hit was not captured")
 	}
-	if hit.Kind != collabHitKindHTTP || hit.Path != "/oob/TOKEN-123" || hit.RunID != "hit-test" {
+	if hit.Kind != collabHitKindSelf || hit.Path != "/oob/TOKEN-123" || hit.RunID != "hit-test" {
 		t.Fatalf("unexpected hit: %+v", hit)
 	}
 	if hit.Query != "source=unit" {
@@ -71,7 +71,7 @@ func TestCollabTimeout(t *testing.T) {
 	}
 	defer c.Close()
 	start := time.Now()
-	if _, ok := WaitForHit(c.Config.LogPath, c.Config.Subdomain, "NEVER-ARRIVES", 120*time.Millisecond); ok {
+	if _, ok := WaitForHit(c.Config.LogPath, c.Config.Subdomain, "NEVER-ARRIVES", "", 120*time.Millisecond); ok {
 		t.Fatal("unexpected hit for unknown token")
 	}
 	if elapsed := time.Since(start); elapsed < 100*time.Millisecond {
@@ -112,7 +112,73 @@ func TestCollabDNSAnswerAndConfig(t *testing.T) {
 		t.Fatalf("DNS query did not match: match=%t name=%q resp=%x", match, matchedName, resp)
 	}
 	conf := t.TempDir() + "/dnsmasq.conf"
-	if err := WriteDNSConfig(conf, "abc.aegis-collab.lab", "127.0.0.1", "/tmp/collab.jsonl"); err != nil {
+	if err := WriteDNSConfig(conf, "abc.aegis-collab.lab", "127.0.0.1", "0.0.0.0", "/tmp/collab.jsonl"); err != nil {
 		t.Fatalf("WriteDNSConfig: %v", err)
+	}
+}
+
+// TestOOBNotSelfTest fails if every recorded hit is a listener self-test.
+// It is the regression guard that keeps selftest-only logs from being counted
+// as target-side OOB evidence.
+func TestOOBNotSelfTest(t *testing.T) {
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c, err := NewCollaborator(ctx, dir, "127.0.0.1:0", collabDefaultDomain, "oob-guard")
+	if err != nil {
+		t.Fatalf("NewCollaborator: %v", err)
+	}
+	defer c.Close()
+
+	self, err := c.SelfTest(ctx, "oob-guard")
+	if err != nil {
+		t.Fatalf("SelfTest: %v", err)
+	}
+	if self.Kind != collabHitKindSelf {
+		t.Fatalf("selftest kind=%q, want %q", self.Kind, collabHitKindSelf)
+	}
+	if _, ok := WaitForTargetHit(c.Config.LogPath, c.Config.Subdomain, "selftest", 50*time.Millisecond); ok {
+		t.Fatal("selftest hit was accepted as a target hit")
+	}
+
+	token := "aegis-oob-container"
+	kind, sourceIP := classifyCollabHit("172.28.0.7:41234", false)
+	if kind != collabHitKindTarget {
+		t.Fatalf("container source classified as %q", kind)
+	}
+	if err := c.appendHit(CollabHit{
+		ID:         newHitID(),
+		Kind:       kind,
+		Subdomain:  c.Config.Subdomain,
+		RunID:      "oob-guard",
+		Method:     http.MethodGet,
+		Path:       "/oob/" + token,
+		RemoteAddr: "172.28.0.7:41234",
+		SourceIP:   sourceIP,
+		Time:       time.Now().UTC().Truncate(time.Millisecond),
+	}); err != nil {
+		t.Fatalf("append target hit: %v", err)
+	}
+
+	target, ok := WaitForTargetHit(c.Config.LogPath, c.Config.Subdomain, token, time.Second)
+	if !ok {
+		t.Fatal("container-sourced hit was not accepted as target OOB evidence")
+	}
+	if target.Kind != collabHitKindTarget || target.SourceIP != "172.28.0.7" {
+		t.Fatalf("unexpected target hit: %+v", target)
+	}
+	hits, err := readCollabHits(c.Config.LogPath)
+	if err != nil {
+		t.Fatalf("readCollabHits: %v", err)
+	}
+	allSelf := true
+	for _, h := range hits {
+		if h.Kind == collabHitKindTarget {
+			allSelf = false
+			break
+		}
+	}
+	if allSelf {
+		t.Fatal("every recorded hit is selftest; OOB proof would be untrustworthy")
 	}
 }

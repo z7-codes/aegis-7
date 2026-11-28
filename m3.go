@@ -229,6 +229,43 @@ func m3Evidence(kind, artifact, request, response string) Evidence {
 	return Evidence{Type: kind, Artifact: artifact, Request: request, Response: response}
 }
 
+// m3OOBEvidence returns a container-sourced collaborator hit separately from
+// any hit at all. OOB oracles may only promote to VERIFIED from the former;
+// listener self-tests and marker-only responses stay SUSPECTED.
+func m3OOBEvidence(c *Case, token string, wait time.Duration) (target CollabHit, targetOK bool, anyHit CollabHit, anyOK bool) {
+	subdomain, logPath := "", ""
+	if c != nil && c.M3 != nil {
+		if c.M3.Collab != nil {
+			subdomain = c.M3.Collab.Subdomain
+			if strings.TrimSpace(c.M3.Collab.LogPath) != "" {
+				logPath = c.M3.Collab.LogPath
+			}
+		}
+		if logPath == "" && strings.TrimSpace(c.M3.DataDir) != "" {
+			logPath = filepath.Join(c.M3.DataDir, "collab.jsonl")
+		}
+	}
+	if subdomain == "" || logPath == "" {
+		return CollabHit{}, false, CollabHit{}, false
+	}
+	target, targetOK = WaitForTargetHit(logPath, subdomain, token, wait)
+	if targetOK {
+		return target, true, target, true
+	}
+	anyHit, anyOK = WaitForHit(logPath, subdomain, token, "", 0)
+	return CollabHit{}, false, anyHit, anyOK
+}
+
+// m3WriteCollabEvidence persists the exact target hit used for an OOB verdict.
+// The path is published beside the run result so the hit can be audited later.
+func m3WriteCollabEvidence(c *Case, name string, hit CollabHit) string {
+	b, err := json.MarshalIndent(hit, "", "  ")
+	if err != nil {
+		return ""
+	}
+	return m3WriteArtifact(c, name+".json", string(append(b, '\n')))
+}
+
 func m3Best(candidates []OracleResult) OracleResult {
 	best := OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
 	rank := func(v Verdict) int {

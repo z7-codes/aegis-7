@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r2-5-BFLA-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T13:32:39.914861659Z",
+  "updatedAt": "2026-11-28T13:32:39.928553804Z",
+  "startedAt": "2026-11-28T13:32:39.914861659Z",
+  "scopeHash": "8680d83120edb437e391072062ef6f542b0fb70fc0c7429d0d793bbdd86ca95c",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

@@ -24,6 +24,11 @@ import (
 	benchscore "aegis7/bench"
 )
 
+// The host-side collaborator binds all interfaces so lab containers can reach
+// it through the compose host-gateway alias. The fixed port is referenced by
+// the hardened lab's AEGIS_COLLAB_CALLBACK environment.
+const benchCollabListen = "0.0.0.0:8083"
+
 type benchConfig struct {
 	Suite            benchscore.Suite
 	Runs             int
@@ -80,6 +85,7 @@ type benchTotals struct {
 type benchAuthzContext struct {
 	Identities       []Identity
 	AllowStateChange bool
+	External         []benchExternalRef
 }
 
 // benchM3Context is assembled by the harness from lab evidence and operator
@@ -306,14 +312,17 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 		m3ctx.CollabBase = base
 	}
 	if cfg.Suite == benchscore.SuiteHardened || cfg.Suite == benchscore.SuiteAll {
-		collab, err := NewCollaborator(context.Background(), cfg.OutDir, "127.0.0.1:0", collabDefaultDomain, "bench-"+string(cfg.Suite))
+		collab, err := NewCollaborator(context.Background(), cfg.OutDir, benchCollabListen, collabDefaultDomain, "bench-"+string(cfg.Suite))
 		if err != nil {
 			return benchscore.Score{}, fmt.Errorf("collaborator: %w", err)
 		}
 		defer collab.Close()
 		scope.AllowPorts = append(scope.AllowPorts, collab.Config.HTTPPort)
+		collab.Config.CallbackURL = "http://host.docker.internal:" + strconv.Itoa(collab.Config.HTTPPort)
 		confPath := filepath.Join(cfg.OutDir, "dnsmasq.conf")
-		if err := WriteDNSConfig(confPath, collab.Config.Subdomain, "127.0.0.1", collab.Config.LogPath); err != nil {
+		// The compose DNS service maps *.aegis-collab.lab to the lab bridge
+		// gateway, which is the host-side collaborator listener.
+		if err := WriteDNSConfig(confPath, collab.Config.Subdomain, "172.28.0.1", "0.0.0.0", collab.Config.LogPath); err != nil {
 			return benchscore.Score{}, err
 		}
 		collab.Config.DNSConfig = confPath
@@ -374,6 +383,14 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 			if strings.EqualFold(id.Name, "A") {
 				m3ctx.Identity = id
 				break
+			}
+		}
+		if cfg.AllowStateChange {
+			refs, err := benchProvisionExternalRefs(client, vault, services)
+			if err != nil {
+				fmt.Fprintf(logFile, "external provisioning skipped: %v\n", err)
+			} else {
+				authz.External = refs
 			}
 		}
 	} else {
@@ -495,9 +512,13 @@ func executeBenchRun(cfg benchConfig, expectations []benchscore.Expectation, run
 			result = executeBenchM3Seed(cfg, e, r, scope, client, requestCount, authz, m3ctx, runIndex)
 		} else {
 			observation, ok := benchAuthzObservation(e)
+			identities := authz.Identities
+			if ext, extObs, found := benchExternalObservationStrings(e.Class, e.Surface, authz.External); found {
+				observation, identities, ok = extObs, ext.Identities, true
+			}
 			if !ok {
 				result.Reason = "out of M2 authz family; recorded as miss"
-			} else if len(authz.Identities) == 0 {
+			} else if len(identities) == 0 {
 				result.Reason = "no provisioned identities; recorded as miss"
 			} else {
 				surfaces := BuildSurfaceMap([]SurfaceObservation{observation})
@@ -520,7 +541,7 @@ func executeBenchRun(cfg benchConfig, expectations []benchscore.Expectation, run
 								ID:               e.ID,
 								Surface:          e.Surface,
 								SurfaceMap:       &surface,
-								Identities:       authz.Identities,
+								Identities:       identities,
 								Scope:            scope,
 								Client:           client,
 								AllowStateChange: authz.AllowStateChange,
@@ -641,6 +662,7 @@ func executeBenchM3Seed(cfg benchConfig, e benchscore.Expectation, r *Run, scope
 		return result
 	}
 	surface := surfaces[0]
+	payloadToken := m3RandomToken("aegis-oob-")
 	caseInput := &Case{
 		ID:               e.ID,
 		Surface:          e.Surface,
@@ -656,6 +678,7 @@ func executeBenchM3Seed(cfg benchConfig, e benchscore.Expectation, r *Run, scope
 			Collab:       m3ctx.Collab,
 			CollabHost:   m3ctx.CollabHost,
 			CollabBase:   m3ctx.CollabBase,
+			PayloadToken: payloadToken,
 			StateChanges: authz.AllowStateChange,
 		},
 	}

@@ -32,8 +32,7 @@ import (
 
 const (
 	collabDefaultDomain = "aegis-collab.lab"
-	collabHitKindHTTP   = "http"
-	collabHitKindDNS    = "dns"
+	collabHitKindTarget = "target"
 	collabHitKindSelf   = "selftest"
 )
 
@@ -47,6 +46,7 @@ type CollabHit struct {
 	Path       string    `json:"path,omitempty"`
 	Query      string    `json:"query,omitempty"`
 	RemoteAddr string    `json:"remote_addr,omitempty"`
+	SourceIP   string    `json:"source_ip,omitempty"`
 	UserAgent  string    `json:"user_agent,omitempty"`
 	Time       time.Time `json:"time"`
 }
@@ -54,15 +54,16 @@ type CollabHit struct {
 // CollabConfig is written beside the JSONL log so an operator or OOB oracle
 // can resolve the per-run subdomain without reading process output.
 type CollabConfig struct {
-	Subdomain  string    `json:"subdomain"`
-	Domain     string    `json:"domain"`
-	HTTPURL    string    `json:"http_url"`
-	HTTPPort   int       `json:"http_port,omitempty"`
-	LogPath    string    `json:"log_path"`
-	DNSConfig  string    `json:"dns_config,omitempty"`
-	DNSListen  string    `json:"dns_listen,omitempty"`
-	DNSBackend string    `json:"dns_backend,omitempty"`
-	StartedAt  time.Time `json:"started_at"`
+	Subdomain   string    `json:"subdomain"`
+	Domain      string    `json:"domain"`
+	HTTPURL     string    `json:"http_url"`
+	CallbackURL string    `json:"callback_url,omitempty"`
+	HTTPPort    int       `json:"http_port,omitempty"`
+	LogPath     string    `json:"log_path"`
+	DNSConfig   string    `json:"dns_config,omitempty"`
+	DNSListen   string    `json:"dns_listen,omitempty"`
+	DNSBackend  string    `json:"dns_backend,omitempty"`
+	StartedAt   time.Time `json:"started_at"`
 }
 
 // Collaborator owns the HTTP listener and the append-only hit file.
@@ -141,25 +142,24 @@ func NewCollaborator(ctx context.Context, outDir, listenAddr, domain, runID stri
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		explicitSelf := strings.HasPrefix(r.URL.Path, "/selftest/")
+		kind, sourceIP := classifyCollabHit(r.RemoteAddr, explicitSelf)
 		hit := CollabHit{
 			ID:         newHitID(),
-			Kind:       collabHitKindHTTP,
+			Kind:       kind,
 			Subdomain:  subdomain,
 			RunID:      runID,
 			Method:     r.Method,
 			Path:       r.URL.Path,
 			Query:      r.URL.RawQuery,
 			RemoteAddr: r.RemoteAddr,
+			SourceIP:   sourceIP,
 			UserAgent:  r.UserAgent(),
 			Time:       time.Now().UTC().Truncate(time.Millisecond),
 		}
 		if r.URL.Path == "/dns" && r.URL.Query().Get("name") != "" {
-			hit.Kind = collabHitKindDNS
 			hit.Path = r.URL.Query().Get("name")
 			hit.Query = ""
-		}
-		if strings.HasPrefix(r.URL.Path, "/selftest/") {
-			hit.Kind = collabHitKindSelf
 		}
 		if err := c.appendHit(hit); err != nil {
 			http.Error(w, "collab log error", http.StatusInternalServerError)
@@ -186,6 +186,24 @@ func newHitID() string {
 		return fmt.Sprintf("fallback-%d", time.Now().UnixNano())
 	}
 	return id
+}
+
+// classifyCollabHit is the single source of truth for OOB evidence. A hit
+// counts as a target hit only when it arrived from a non-loopback, private or
+// link-local address — the shape Docker assigns to lab containers. Explicit
+// self-tests and host loopback traffic are always labelled selftest.
+func classifyCollabHit(remoteAddr string, explicitSelf bool) (kind, sourceIP string) {
+	sourceIP = strings.TrimSpace(remoteAddr)
+	if host, _, err := net.SplitHostPort(sourceIP); err == nil {
+		sourceIP = host
+	}
+	sourceIP = strings.Trim(sourceIP, "[]")
+	ip := net.ParseIP(sourceIP)
+	kind = collabHitKindSelf
+	if !explicitSelf && ip != nil && !ip.IsLoopback() && (ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
+		kind = collabHitKindTarget
+	}
+	return kind, sourceIP
 }
 
 func (c *Collaborator) appendHit(hit CollabHit) error {
@@ -223,7 +241,7 @@ func (c *Collaborator) SelfTest(ctx context.Context, runID string) (CollabHit, e
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<10))
 	_ = resp.Body.Close()
-	hit, ok := WaitForHit(c.Config.LogPath, c.Config.Subdomain, "/selftest/"+token, time.Second)
+	hit, ok := WaitForHit(c.Config.LogPath, c.Config.Subdomain, "/selftest/"+token, collabHitKindSelf, time.Second)
 	if !ok {
 		return CollabHit{}, fmt.Errorf("collab: selftest hit %s not captured", token)
 	}
@@ -250,9 +268,10 @@ func (c *Collaborator) Close() error {
 }
 
 // WaitForHit scans the append-only log for a hit whose subdomain and token
-// both match. token may be empty to match any path. It is the only OOB oracle
-// entry point: no DNS or HTTP state lives in engine memory.
-func WaitForHit(logPath, subdomain, token string, timeout time.Duration) (CollabHit, bool) {
+// both match. token may be empty to match any path. kind may be empty to match
+// any classification; OOB oracles always pass collabHitKindTarget. No DNS or
+// HTTP state lives in engine memory.
+func WaitForHit(logPath, subdomain, token, kind string, timeout time.Duration) (CollabHit, bool) {
 	if strings.TrimSpace(logPath) == "" || strings.TrimSpace(subdomain) == "" {
 		return CollabHit{}, false
 	}
@@ -265,6 +284,9 @@ func WaitForHit(logPath, subdomain, token string, timeout time.Duration) (Collab
 				if h.Subdomain != subdomain {
 					continue
 				}
+				if kind != "" && h.Kind != kind {
+					continue
+				}
 				if token == "" || strings.Contains(h.Path, token) || strings.Contains(h.Query, token) {
 					return h, true
 				}
@@ -275,6 +297,12 @@ func WaitForHit(logPath, subdomain, token string, timeout time.Duration) (Collab
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// WaitForTargetHit returns a hit only when its source IP was a container
+// address. A selftest-only log can never satisfy this predicate.
+func WaitForTargetHit(logPath, subdomain, token string, timeout time.Duration) (CollabHit, bool) {
+	return WaitForHit(logPath, subdomain, token, collabHitKindTarget, timeout)
 }
 
 func readCollabHits(path string) ([]CollabHit, error) {
@@ -301,20 +329,23 @@ func readCollabHits(path string) ([]CollabHit, error) {
 
 // WriteDNSConfig emits a dnsmasq-compatible wildcard rule for the run's
 // subdomain. The file is static evidence; no cloud resolver is contacted.
-func WriteDNSConfig(path, subdomain, answerIP, logPath string) error {
+func WriteDNSConfig(path, subdomain, answerIP, listenAddr, logPath string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return err
+	}
+	if strings.TrimSpace(listenAddr) == "" {
+		listenAddr = "127.0.0.1"
 	}
 	body := fmt.Sprintf(`# Generated by aegis collab. Local lab use only.
 domain-needed
 bogus-priv
 no-resolv
-listen-address=127.0.0.1
+listen-address=%s
 port=5353
 address=/%s/%s
 log-queries
 log-facility=%s
-`, subdomain, answerIP, logPath)
+`, listenAddr, subdomain, answerIP, logPath)
 	return os.WriteFile(path, []byte(body), 0644)
 }
 
@@ -430,12 +461,14 @@ func (d *collabDNS) record(ctx context.Context, name, remote string) {
 	if ctx.Err() != nil {
 		return
 	}
+	kind, sourceIP := classifyCollabHit(remote, false)
 	hit := CollabHit{
 		ID:         newHitID(),
-		Kind:       collabHitKindDNS,
+		Kind:       kind,
 		Subdomain:  d.subdomain,
 		Path:       name,
 		RemoteAddr: remote,
+		SourceIP:   sourceIP,
 		Time:       time.Now().UTC().Truncate(time.Millisecond),
 	}
 	b, err := json.Marshal(hit)
@@ -505,8 +538,12 @@ func runCollabCLI(args []string) int {
 
 	var dns backendCloser
 	if strings.TrimSpace(*dnsListen) != "" && mode != "off" {
+		host, port, err := net.SplitHostPort(*dnsListen)
+		if err != nil {
+			return cliError("invalid --dns-listen: %v", err)
+		}
 		confPath := filepath.Join(*out, "dnsmasq.conf")
-		if err := WriteDNSConfig(confPath, c.Config.Subdomain, *dnsAnswer, c.Config.LogPath); err != nil {
+		if err := WriteDNSConfig(confPath, c.Config.Subdomain, *dnsAnswer, host, c.Config.LogPath); err != nil {
 			return cliError("write dnsmasq config: %v", err)
 		}
 		c.Config.DNSConfig = confPath
@@ -522,10 +559,6 @@ func runCollabCLI(args []string) int {
 			path, err := exec.LookPath("dnsmasq")
 			if err != nil {
 				return cliError("dnsmasq requested but not installed: %v", err)
-			}
-			host, port, err := net.SplitHostPort(*dnsListen)
-			if err != nil {
-				return cliError("invalid --dns-listen: %v", err)
 			}
 			args := []string{"-d", "-C", confPath, "--listen-address=" + host, "--port=" + port}
 			cmd := exec.CommandContext(ctx, path, args...)

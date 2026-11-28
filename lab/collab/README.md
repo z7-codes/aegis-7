@@ -1,36 +1,29 @@
 # Local out-of-band collaborator (lab only)
 
-`aegis collab` is the local collaborator used by M3 OOB oracles. It has no
-cloud dependency, no API key and no external network requirement.
+The collaborator has two parts:
+
+1. `aegis collab` runs on the host and owns the HTTP listener plus the
+   append-only `collab.jsonl` evidence log. No cloud service or API key is used.
+2. The compose `collab` service is a DNS-only dnsmasq resolver on the lab
+   network. It maps `*.aegis-collab.lab` to the bridge gateway. Lab services use
+   it through `dns: [172.28.0.53]` and also get the `host.docker.internal`
+   host-gateway alias through `extra_hosts`.
 
 ```sh
-# Host mode (ephemeral HTTP port, in-process DNS fallback)
-./aegis-7 collab --out lab/collab/run --listen 127.0.0.1:8083 \
-  --dns-listen 127.0.0.1:5353 --dns-mode auto
+# Host-side HTTP listener (fixed port expected by the hardened lab callback)
+./aegis-7 collab --out lab/collab/run --listen 0.0.0.0:8083 --dns-mode off
 
-# Explicit dnsmasq mode
-./aegis-7 collab --out lab/collab/run --dns-listen 127.0.0.1:5353 --dns-mode dnsmasq
-
-# Docker lab-network mode
-docker compose --file lab/docker-compose.yml --profile collab up -d collab
+# DNS-only compose service (started with the lab)
+docker compose --file lab/docker-compose.yml up -d collab
 ```
 
 Each start issues a fresh random subdomain (`<random>.aegis-collab.lab`), writes
-`collab.json` (subdomain, HTTP URL, log path, DNS config path) and appends every
-DNS/HTTP hit to `collab.jsonl`. `dnsmasq.conf` is generated next to the log;
-when dnsmasq is unavailable the CLI uses a minimal in-process UDP DNS responder
-so the same subdomain still resolves on the lab host.
+`collab.json` (subdomain, HTTP URL, callback URL, log path, DNS config path) and
+appends every DNS/HTTP hit to `collab.jsonl`.
 
-`--dns-mode off` disables DNS entirely if only HTTP callbacks are needed.
-Hits whose `kind` is `selftest` are listener health checks and are never used as
-target or OOB proof. OOB oracles call `WaitForHit(collab.jsonl, subdomain,
-token, timeout)`, so proof comes from the append-only log rather than engine
-memory.
-
-Outside the lab, an operator can point the engine at their own resolver with
-`aegis bench --collab <host>`. The host and port are added to the scope gate
-only for that run; no other egress path is opened. The injected callback uses
-`/oob/<run-token>` on that host, and the OOB oracle still reads
-`<run-out-dir>/collab.jsonl`; an operator-supplied collaborator must make its
-append-only hit log visible at that path (for example via a mounted volume).
-No cloud service or API key is involved.
+Every hit is classified by source address. Only non-loopback private or
+link-local sources (the shape Docker assigns to containers) are tagged
+`kind:"target"`. Explicit self-tests and host loopback hits are tagged
+`kind:"selftest"`. OOB oracles call
+`WaitForTargetHit(collab.jsonl, subdomain, token, timeout)`; a selftest-only log
+can never produce a VERIFIED SSRF or LFI finding.

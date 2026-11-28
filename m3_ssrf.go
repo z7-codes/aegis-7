@@ -1,9 +1,9 @@
 package main
 
 // SSRF oracle: URL-bearing parameters, webhook/import-by-URL and fetchers are
-// probed through the scope gate. VERIFIED requires either an OOB collaborator
-// hit matching a per-run token or an internal-content signature that was not
-// present in the baseline.
+// probed through the scope gate. VERIFIED requires a container-sourced
+// collaborator hit matching the injected per-run token. An internal-content
+// signature with no target callback is only SUSPECTED.
 
 import (
 	"context"
@@ -45,8 +45,9 @@ func (ssrfOracle) Verify(ctx context.Context, c *Case) OracleResult {
 				Evidence: []Evidence{m3Evidence("ssrf", "replay-failed", "", err.Error())}}
 		}
 	}
-	candidates := []OracleResult{ssrfInternalVerdict(probes)}
-	if oob := ssrfOOBVerdict(c, token); oob.Status != VerdictRejected {
+	internal := ssrfInternalVerdict(probes)
+	candidates := []OracleResult{internal}
+	if oob := ssrfOOBVerdict(c, token, internal.Status == VerdictSuspected); oob.Status != VerdictRejected {
 		candidates = append(candidates, oob)
 	}
 	return m3Best(candidates)
@@ -77,34 +78,37 @@ func ssrfInternalVerdict(probes []M3Probe) OracleResult {
 		body := m3Body(p.Response)
 		if m3HasAny(body, ssrfInternalSignatures) && !m3HasAny(baseline, ssrfInternalSignatures) {
 			return OracleResult{
-				Status: VerdictVerified, Confidence: 0.97,
-				Evidence: []Evidence{m3Evidence("ssrf-internal-content", p.Label, p.Request, p.Response)},
+				Status: VerdictSuspected, Confidence: 0.74,
+				Evidence: []Evidence{m3Evidence("ssrf-internal-content-unconfirmed", p.Label, p.Request, p.Response)},
 			}
 		}
 	}
 	return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
 }
 
-func ssrfOOBVerdict(c *Case, token string) OracleResult {
-	if c == nil || c.M3 == nil {
-		return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
+func ssrfOOBVerdict(c *Case, token string, internalMarker bool) OracleResult {
+	target, targetOK, anyHit, anyOK := m3OOBEvidence(c, token, 800*time.Millisecond)
+	if targetOK {
+		path := m3WriteCollabEvidence(c, "collab-target-ssrf", target)
+		if path == "" {
+			path = target.Path
+		}
+		return OracleResult{
+			Status: VerdictVerified, Confidence: 0.98,
+			Evidence: []Evidence{m3Evidence("ssrf-collab-target", path, target.Path, fmt.Sprintf("%+v", target))},
+		}
 	}
-	subdomain := ""
-	if c.M3.Collab != nil {
-		subdomain = c.M3.Collab.Subdomain
+	if internalMarker || anyOK {
+		artifact := "no target callback"
+		if anyOK {
+			artifact = "selftest-only callback: " + anyHit.Kind
+		}
+		return OracleResult{
+			Status: VerdictSuspected, Confidence: 0.72,
+			Evidence: []Evidence{m3Evidence("ssrf-oob-unconfirmed", artifact, "", artifact)},
+		}
 	}
-	logPath := m3CollabLogPath(c)
-	if subdomain == "" || logPath == "" {
-		return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
-	}
-	hit, ok := WaitForHit(logPath, subdomain, token, 800*time.Millisecond)
-	if !ok {
-		return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
-	}
-	return OracleResult{
-		Status: VerdictVerified, Confidence: 0.98,
-		Evidence: []Evidence{m3Evidence("ssrf-collab-hit", hit.Path, hit.Path, fmt.Sprintf("%+v", hit))},
-	}
+	return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
 }
 
 func m3CollabLogPath(c *Case) string {
@@ -122,6 +126,9 @@ func m3CollabLogPath(c *Case) string {
 func m3CollabURL(c *Case, token string) (string, bool) {
 	if c == nil || c.M3 == nil {
 		return "", false
+	}
+	if c.M3.Collab != nil && strings.TrimSpace(c.M3.Collab.CallbackURL) != "" {
+		return strings.TrimSuffix(c.M3.Collab.CallbackURL, "/") + "/oob/" + token, true
 	}
 	if strings.TrimSpace(c.M3.CollabBase) != "" {
 		return strings.TrimSuffix(c.M3.CollabBase, "/") + "/oob/" + token, true

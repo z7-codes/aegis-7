@@ -1,16 +1,5 @@
-FROM golang:1.27-alpine AS build
-WORKDIR /src
-COPY go.mod ./
-COPY *.go ./
-COPY static ./static
-COPY brand.json ./
-COPY programs ./programs
-RUN CGO_ENABLED=0 go build -trimpath -o /aegis-7 .
-
-FROM alpine:3.21
-RUN apk add --no-cache dnsmasq ca-certificates
-COPY --from=build /aegis-7 /usr/local/bin/aegis-7
-WORKDIR /data
-EXPOSE 8083/tcp 5353/udp
-ENTRYPOINT ["/usr/local/bin/aegis-7", "collab"]
-CMD ["--out", "/data", "--listen", "0.0.0.0:8083", "--dns-listen", "0.0.0.0:5353", "--dns-mode", "dnsmasq", "--dns-answer", "127.0.0.1"]
+FROM alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+RUN apk add --no-cache dnsmasq
+COPY dnsmasq.conf /etc/dnsmasq.conf
+EXPOSE 53/udp 53/tcp
+ENTRYPOINT ["dnsmasq", "-d", "-C", "/etc/dnsmasq.conf"]

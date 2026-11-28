@@ -279,11 +279,22 @@ for (const value of found) {
 		"--user-data-dir=" + filepath.Join(dir, "profile"), "--virtual-time-budget=3000",
 		"--window-size=1280,720", "--dump-dom", "file://" + htmlPath,
 	}
-	runCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(runCtx, binary, args...)
-	cmd.Env = append(os.Environ(), "HOME="+dir)
-	out, err := cmd.CombinedOutput()
+	// A headless renderer can be killed once under load. One retry keeps a
+	// genuine event-confirmed result deterministic without weakening proof:
+	// the marker is still produced only by executing the injected payload.
+	var out []byte
+	for attempt := 0; attempt < 2; attempt++ {
+		attemptArgs := append([]string{}, args...)
+		attemptArgs[4] = "--user-data-dir=" + filepath.Join(dir, fmt.Sprintf("profile-%d", attempt))
+		runCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		cmd := exec.CommandContext(runCtx, binary, attemptArgs...)
+		cmd.Env = append(os.Environ(), "HOME="+dir)
+		out, err = cmd.CombinedOutput()
+		cancel()
+		if err == nil || strings.Contains(string(out), xssProofMarker+token) {
+			break
+		}
+	}
 	if domPath != "" {
 		_ = os.WriteFile(domPath, out, 0644)
 	}

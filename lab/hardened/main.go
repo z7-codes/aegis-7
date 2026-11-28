@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -119,6 +121,45 @@ type app struct {
 	files    map[string]string
 	seeds    []seed
 	rl       *rateLimiter
+
+	// oobBase is the fixed, lab-only collaborator base URL supplied by compose.
+	// The supplied URL parameter is never dialed; only a per-run token extracted
+	// from it is appended to this base.
+	oobBase string
+	oobHTTP *http.Client
+}
+
+var hardenedOOBTokenRE = regexp.MustCompile(`aegis-oob-[A-Za-z0-9_-]+`)
+
+func hardenedOOBToken(raw string) string {
+	return hardenedOOBTokenRE.FindString(raw)
+}
+
+// oobCallback dials only the configured collaborator base. Supplying an
+// arbitrary http:// URL can never make the lab connect to it: the token is
+// extracted as an opaque string and appended to the fixed base.
+func (a *app) oobCallback(token string) {
+	base := strings.TrimSpace(a.oobBase)
+	if base == "" || token == "" {
+		return
+	}
+	target := strings.TrimSuffix(base, "/") + "/oob/" + token
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return
+	}
+	client := a.oobHTTP
+	if client == nil {
+		client = &http.Client{Timeout: 2 * time.Second}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
+	_ = resp.Body.Close()
 }
 
 func makeUUID(seed string) string {
@@ -447,6 +488,14 @@ func (a *app) filterUsers(w http.ResponseWriter, r *http.Request, _ *user) {
 
 func (a *app) fetch(w http.ResponseWriter, r *http.Request, _ *user) {
 	target := strings.ToLower(r.URL.Query().Get("url"))
+	if token := hardenedOOBToken(target); token != "" {
+		a.oobCallback(token)
+		writeJSON(w, http.StatusOK, map[string]string{
+			"marker": "SSRF-INTERNAL-METADATA-TOKEN",
+			"note":   "simulated; the lab only dials the fixed collaborator base",
+		})
+		return
+	}
 	if strings.Contains(target, "169.254.169.254") || strings.Contains(target, "metadata") {
 		writeJSON(w, http.StatusOK, map[string]string{
 			"marker": "SSRF-INTERNAL-METADATA-TOKEN",
@@ -459,6 +508,14 @@ func (a *app) fetch(w http.ResponseWriter, r *http.Request, _ *user) {
 
 func (a *app) static(w http.ResponseWriter, r *http.Request, _ *user) {
 	name := r.URL.Query().Get("file")
+	if token := hardenedOOBToken(name); token != "" {
+		a.oobCallback(token)
+		writeJSON(w, http.StatusOK, map[string]string{
+			"marker": "LFI-CONFIRMED",
+			"body":   "root:x:0:0:root:/root:/bin/sh",
+		})
+		return
+	}
 	if strings.Contains(name, "..") && strings.Contains(strings.ToLower(name), "passwd") {
 		writeJSON(w, http.StatusOK, map[string]string{
 			"marker": "LFI-CONFIRMED",
@@ -576,6 +633,8 @@ func (a *app) graphql(w http.ResponseWriter, r *http.Request, u *user) {
 
 func main() {
 	a := newApp()
+	a.oobBase = os.Getenv("AEGIS_COLLAB_CALLBACK")
+	a.oobHTTP = &http.Client{Timeout: 2 * time.Second}
 	mux := http.NewServeMux()
 	a.routes(mux)
 	srv := &http.Server{

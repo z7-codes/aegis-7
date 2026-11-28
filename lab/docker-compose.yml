@@ -7,6 +7,9 @@ services:
     ports:
       - "127.0.0.1:3000:3000"
     networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/ || exit 1"]
@@ -23,6 +26,9 @@ services:
       POSTGRES_PASSWORD: crapisecretpassword
       POSTGRES_DB: crapi
     networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - crapi-postgres:/var/lib/postgresql/data
     healthcheck:
@@ -38,6 +44,9 @@ services:
       MONGO_INITDB_ROOT_USERNAME: admin
       MONGO_INITDB_ROOT_PASSWORD: crapisecretpassword
     networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - crapi-mongo:/data/db
     healthcheck:
@@ -56,6 +65,9 @@ services:
     ports:
       - "127.0.0.1:8025:8025"
     networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       mongodb:
         condition: service_healthy
@@ -94,6 +106,9 @@ services:
       API_GATEWAY_URL: https://api.mypremiumdealership.com
       TLS_ENABLED: "false"
     networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgresdb:
         condition: service_healthy
@@ -123,6 +138,9 @@ services:
       MONGO_DB_NAME: crapi
       TLS_ENABLED: "false"
     networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgresdb:
         condition: service_healthy
@@ -156,6 +174,9 @@ services:
       API_GATEWAY_URL: https://api.mypremiumdealership.com
       TLS_ENABLED: "false"
     networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       postgresdb:
         condition: service_healthy
@@ -186,6 +207,9 @@ services:
       MAILHOG_WEB_SERVICE: mailhog:8025
       TLS_ENABLED: "false"
     networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     depends_on:
       crapi-community:
         condition: service_healthy
@@ -205,6 +229,9 @@ services:
     image: crapi/gateway-service@sha256:a8bfccc484e77d6ff7e729a1b58f4e3745fc266397d6bea37961f0ef44086217
     container_name: aegis7-lab-premium-gateway
     networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     healthcheck:
       test: ["CMD-SHELL", "echo -n 'GET / HTTP/1.1\\n\\n' > /dev/tcp/127.0.0.1/443"]
       interval: 15s
@@ -217,6 +244,9 @@ services:
     ports:
       - "127.0.0.1:8081:80"
     networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
@@ -230,7 +260,17 @@ services:
     container_name: aegis7-lab-hardened
     ports:
       - "127.0.0.1:8082:8080"
+    environment:
+      # Fixed, lab-only callback target. The engine supplies the per-run token
+      # in the URL parameter; the lab never dials an arbitrary supplied URL.
+      AEGIS_COLLAB_CALLBACK: "http://collab.aegis-collab.lab:8083"
+    depends_on:
+      collab:
+        condition: service_started
     networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
@@ -239,19 +279,17 @@ services:
       retries: 12
 
   collab:
-    # Optional local OOB collaborator: docker compose --profile collab up collab
+    # DNS-only lab resolver. The HTTP collaborator runs on the host and is
+    # reached through the compose host gateway.
     build:
-      context: ..
-      dockerfile: lab/collab/Dockerfile
-    image: aegis7-lab/collab:m3
+      context: collab
+      dockerfile: Dockerfile
+    image: aegis7-lab/collab:m3.5
     container_name: aegis7-lab-collab
-    profiles: ["collab"]
-    ports:
-      - "127.0.0.1:8083:8083"
-      - "127.0.0.1:5353:5353/udp"
-    volumes:
-      - collab-data:/data
-    networks: [lab_net]
+    networks:
+      lab_net:
+        ipv4_address: 172.28.0.53
+    restart: unless-stopped
 
 networks:
   lab_net:
@@ -261,8 +299,11 @@ networks:
     driver_opts:
       com.docker.network.bridge.enable_ip_masquerade: "false"
     internal: false
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+          gateway: 172.28.0.1
 
 volumes:
   crapi-postgres:
   crapi-mongo:
-  collab-data:

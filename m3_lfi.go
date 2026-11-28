@@ -1,14 +1,15 @@
 package main
 
 // Path-traversal / local-file-inclusion oracle. Traversal and wrapper variants
-// are URL-encoded by net/url, and VERIFIED requires a known file signature
-// that was absent from the evidence baseline. No filesystem read is performed
-// by the engine.
+// are URL-encoded by net/url. VERIFIED requires a container-sourced collaborator
+// hit matching the injected per-run token; a file signature alone is only
+// SUSPECTED. No filesystem read is performed by the engine.
 
 import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 )
 
 var lfiSignatures = []string{
@@ -37,16 +38,25 @@ func (lfiOracle) Verify(ctx context.Context, c *Case) OracleResult {
 	if c == nil {
 		return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
 	}
+	token := m3RandomToken("aegis-oob-")
+	if c.M3 != nil && strings.TrimSpace(c.M3.PayloadToken) != "" {
+		token = strings.TrimSpace(c.M3.PayloadToken)
+	}
 	probes := m3Probes(c)
 	if len(probes) == 1 && c.Client != nil && c.SurfaceMap != nil {
 		var err error
-		probes, err = lfiReplay(ctx, c)
+		probes, err = lfiReplay(ctx, c, token)
 		if err != nil {
 			return OracleResult{Status: VerdictRejected, Confidence: 0.9,
 				Evidence: []Evidence{m3Evidence("lfi", "replay-failed", "", err.Error())}}
 		}
 	}
-	return lfiVerdict(probes)
+	signature := lfiVerdict(probes)
+	candidates := []OracleResult{signature}
+	if oob := lfiOOBVerdict(c, token, signature.Status == VerdictSuspected); oob.Status != VerdictRejected {
+		candidates = append(candidates, oob)
+	}
+	return m3Best(candidates)
 }
 
 func lfiVerdict(probes []M3Probe) OracleResult {
@@ -71,15 +81,40 @@ func lfiVerdict(probes []M3Probe) OracleResult {
 		body := m3Body(p.Response)
 		if m3HasAny(body, lfiSignatures) && !m3HasAny(baseline, lfiSignatures) {
 			return OracleResult{
-				Status: VerdictVerified, Confidence: 0.96,
-				Evidence: []Evidence{m3Evidence("lfi-file-signature", p.Label, p.Request, p.Response)},
+				Status: VerdictSuspected, Confidence: 0.72,
+				Evidence: []Evidence{m3Evidence("lfi-file-signature-unconfirmed", p.Label, p.Request, p.Response)},
 			}
 		}
 	}
 	return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
 }
 
-func lfiReplay(ctx context.Context, c *Case) ([]M3Probe, error) {
+func lfiOOBVerdict(c *Case, token string, signature bool) OracleResult {
+	target, targetOK, anyHit, anyOK := m3OOBEvidence(c, token, 800*time.Millisecond)
+	if targetOK {
+		path := m3WriteCollabEvidence(c, "collab-target-lfi", target)
+		if path == "" {
+			path = target.Path
+		}
+		return OracleResult{
+			Status: VerdictVerified, Confidence: 0.98,
+			Evidence: []Evidence{m3Evidence("lfi-collab-target", path, target.Path, fmt.Sprintf("%+v", target))},
+		}
+	}
+	if signature || anyOK {
+		artifact := "no target callback"
+		if anyOK {
+			artifact = "selftest-only callback: " + anyHit.Kind
+		}
+		return OracleResult{
+			Status: VerdictSuspected, Confidence: 0.72,
+			Evidence: []Evidence{m3Evidence("lfi-oob-unconfirmed", artifact, "", artifact)},
+		}
+	}
+	return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
+}
+
+func lfiReplay(ctx context.Context, c *Case, token string) ([]M3Probe, error) {
 	s, ok := m3Surface(c)
 	if !ok {
 		return nil, fmt.Errorf("lfi: no evidence surface")
@@ -103,6 +138,11 @@ func lfiReplay(ctx context.Context, c *Case) ([]M3Probe, error) {
 	}
 	for i, value := range lfiPayloads {
 		if err := send(fmt.Sprintf("traversal-%d", i+1), value); err != nil {
+			return probes, err
+		}
+	}
+	if u, ok := m3CollabURL(c, token); ok {
+		if err := send("collab-oob", u); err != nil {
 			return probes, err
 		}
 	}
