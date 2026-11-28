@@ -52,6 +52,7 @@ type Case struct {
 	Scope            *Scope       `json:"-"`
 	Client           *http.Client `json:"-"`
 	AllowStateChange bool         `json:"allow_state_change,omitempty"`
+	M3               *M3Context   `json:"m3,omitempty"`
 }
 
 // Oracle verifies one narrow, deterministic property. Oracles never perform

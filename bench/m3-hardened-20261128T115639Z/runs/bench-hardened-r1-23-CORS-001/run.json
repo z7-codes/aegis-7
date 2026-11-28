@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r1-23-CORS-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:56:53.173260575Z",
+  "updatedAt": "2026-11-28T11:56:53.203928712Z",
+  "startedAt": "2026-11-28T11:56:53.173260575Z",
+  "scopeHash": "3bd9067152730d12276e45c79b7adf20709b8f3cb0675cf4b8172c3e3cc68b8d",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

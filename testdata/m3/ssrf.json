@@ -1,0 +1,37 @@
+{
+  "family": "ssrf",
+  "cases": [
+    {
+      "name": "metadata-marker-true",
+      "expect": "VERIFIED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 400 Bad Request\n\n{\"error\":\"request failed\"}", "status": 400},
+        {"label": "internal-1", "payload": "http://169.254.169.254/latest/meta-data/", "response": "HTTP/1.1 200 OK\n\n{\"marker\":\"SSRF-INTERNAL-METADATA-TOKEN\"}", "status": 200}
+      ]
+    },
+    {
+      "name": "internal-token-true",
+      "expect": "VERIFIED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"body\":\"public\"}", "status": 200},
+        {"label": "internal-2", "payload": "http://metadata.google.internal/computeMetadata/v1/instance/", "response": "HTTP/1.1 200 OK\n\n{\"token\":\"instance-id\"}", "status": 200}
+      ]
+    },
+    {
+      "name": "generic-404-noise",
+      "expect": "REJECTED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"body\":\"public\"}", "status": 200},
+        {"label": "internal-1", "payload": "http://169.254.169.254/", "response": "HTTP/1.1 404 Not Found\n\n{\"error\":\"not found\"}", "status": 404}
+      ]
+    },
+    {
+      "name": "url-reflected-noise",
+      "expect": "REJECTED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"url\":\"https://example.com/\"}", "status": 200},
+        {"label": "internal-1", "payload": "http://127.0.0.1/admin", "response": "HTTP/1.1 200 OK\n\n{\"url\":\"http://127.0.0.1/admin\"}", "status": 200}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<div id="proof">AEGIS-XSS-CONFIRMED:AEGIS-XSS-PROOF-69e50300250b937c</div><div id="sink"><div>df9de26f-ad44-444bc-a4d48-49399bd2aa49</div><div><img src="x" onerror="window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-6ae337298c921cf2'}))"></div><div>ea503d89-2f34-4f029-a8079-b79d21a57e4a</div><div>aegis-seed</div><div>813ea37e-5c7c-4b6e3-aef16-319b9ec096f6</div><div><img src="x" onerror="window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-69e50300250b937c'}))"></div><div>0230dfd7-3fea-48e01-a91ca-50aa59696b4f</div><div>aegis-seed</div></div>
+<script>
+const proof = document.getElementById('proof');
+window.addEventListener('aegis-xss', function (e) { proof.textContent = 'AEGIS-XSS-CONFIRMED:' + e.detail; });
+const values = ["df9de26f-ad44-444bc-a4d48-49399bd2aa49","\u003cimg src=x onerror=\"window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-6ae337298c921cf2'}))\"\u003e","ea503d89-2f34-4f029-a8079-b79d21a57e4a","aegis-seed","813ea37e-5c7c-4b6e3-aef16-319b9ec096f6","\u003cimg src=x onerror=\"window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-69e50300250b937c'}))\"\u003e","0230dfd7-3fea-48e01-a91ca-50aa59696b4f","aegis-seed"];
+function walk(v, out) {
+  if (typeof v === 'string') { out.push(v); return; }
+  if (Array.isArray(v)) { for (const x of v) walk(x, out); return; }
+  if (v && typeof v === 'object') { for (const k of Object.keys(v)) walk(v[k], out); }
+}
+const found = [];
+walk(values, found);
+for (const value of found) {
+  const node = document.createElement('div');
+  node.innerHTML = value;
+  document.getElementById('sink').appendChild(node);
+}
+</script></body></html>

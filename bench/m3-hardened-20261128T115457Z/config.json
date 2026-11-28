@@ -1,0 +1,21 @@
+{
+  "suite": "hardened",
+  "runs": 3,
+  "seed": 1337,
+  "profile": "safe",
+  "out_dir": "bench/m3-hardened-20261128T115457Z",
+  "compose_file": "lab/docker-compose.yml",
+  "no_boot": false,
+  "keep_up": false,
+  "health_timeout": 180000000000,
+  "max_requests": 1000,
+  "provision": true,
+  "allow_state_change": true,
+  "services": [
+    "hardened"
+  ],
+  "manifests": [
+    "lab/hardened/seeds.json"
+  ],
+  "offline": true
+}

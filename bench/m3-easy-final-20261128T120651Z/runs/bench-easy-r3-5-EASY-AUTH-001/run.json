@@ -1,0 +1,16 @@
+{
+  "id": "bench-easy-r3-5-EASY-AUTH-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T12:09:19.36498103Z",
+  "updatedAt": "2026-11-28T12:09:19.391063508Z",
+  "startedAt": "2026-11-28T12:09:19.36498103Z",
+  "scopeHash": "e9694a104fd8ff24990e82064542ce70e206a651c133fdc5ed936916489c0e09",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

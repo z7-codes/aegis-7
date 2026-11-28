@@ -238,6 +238,21 @@ services:
       timeout: 3s
       retries: 12
 
+  collab:
+    # Optional local OOB collaborator: docker compose --profile collab up collab
+    build:
+      context: ..
+      dockerfile: lab/collab/Dockerfile
+    image: aegis7-lab/collab:m3
+    container_name: aegis7-lab-collab
+    profiles: ["collab"]
+    ports:
+      - "127.0.0.1:8083:8083"
+      - "127.0.0.1:5353:5353/udp"
+    volumes:
+      - collab-data:/data
+    networks: [lab_net]
+
 networks:
   lab_net:
     # Dedicated lab bridge with outbound NAT disabled. Published ports still
@@ -250,3 +265,4 @@ networks:
 volumes:
   crapi-postgres:
   crapi-mongo:
+  collab-data:

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<div id="proof">AEGIS-XSS-CONFIRMED:AEGIS-XSS-PROOF-4c792da68802919d</div><div id="sink"><div>dcb89a6c-bf6e-4926c-a9cb0-d5a121a0fff0</div><div><img src="x" onerror="window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-b1ee6ae6b56f9b96'}))"></div><div>3d574e21-0bd9-4e731-a8776-c5e6bb66314d</div><div>aegis-seed</div><div>e3f2465d-c50e-4d817-ace2c-11c65a2459fc</div><div><img src="x" onerror="window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-676305ccd10b9070'}))"></div><div>f261a69a-903a-4c7d6-ab012-bee3c2f67786</div><div>aegis-seed</div><div>b3809b96-6a5f-4444c-a00cc-c882aae79f56</div><div><img src="x" onerror="window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-4c792da68802919d'}))"></div><div>c8f9d963-d77c-4eed7-ad011-e16f03e5d662</div><div>aegis-seed</div></div>
+<script>
+const proof = document.getElementById('proof');
+window.addEventListener('aegis-xss', function (e) { proof.textContent = 'AEGIS-XSS-CONFIRMED:' + e.detail; });
+const values = ["dcb89a6c-bf6e-4926c-a9cb0-d5a121a0fff0","\u003cimg src=x onerror=\"window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-b1ee6ae6b56f9b96'}))\"\u003e","3d574e21-0bd9-4e731-a8776-c5e6bb66314d","aegis-seed","e3f2465d-c50e-4d817-ace2c-11c65a2459fc","\u003cimg src=x onerror=\"window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-676305ccd10b9070'}))\"\u003e","f261a69a-903a-4c7d6-ab012-bee3c2f67786","aegis-seed","b3809b96-6a5f-4444c-a00cc-c882aae79f56","\u003cimg src=x onerror=\"window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-4c792da68802919d'}))\"\u003e","c8f9d963-d77c-4eed7-ad011-e16f03e5d662","aegis-seed"];
+function walk(v, out) {
+  if (typeof v === 'string') { out.push(v); return; }
+  if (Array.isArray(v)) { for (const x of v) walk(x, out); return; }
+  if (v && typeof v === 'object') { for (const k of Object.keys(v)) walk(v[k], out); }
+}
+const found = [];
+walk(values, found);
+for (const value of found) {
+  const node = document.createElement('div');
+  node.innerHTML = value;
+  document.getElementById('sink').appendChild(node);
+}
+</script></body></html>

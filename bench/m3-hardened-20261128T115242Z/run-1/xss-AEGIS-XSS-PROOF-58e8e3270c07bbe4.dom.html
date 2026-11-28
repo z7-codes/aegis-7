@@ -1,0 +1,59 @@
+[127432:127446:1128/115314.562488:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+[127432:127446:1128/115314.563855:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:401] SharedImageManager::ProduceMemory: Trying to Produce a Memory representation from a non-existent mailbox.
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<div id="proof">none</div><div id="sink"><div>
+
+
+  <meta charset="utf-8">
+  <title>Aegis-7 Hardened Lab</title>
+  <style>
+    body { background:#0B0F14; color:#D6E2ED; font-family:ui-monospace,monospace; padding:2rem; }
+    input,button,pre { font-family:inherit; }
+    input,button { background:#111820; color:#00E5A0; border:1px solid #00E5A0; padding:.4rem; }
+    pre { white-space:pre-wrap; border:1px solid #223; padding:1rem; }
+  </style>
+
+
+  <h1>Aegis-7 Hardened Lab</h1>
+  <p>Disposable local target. Two tenants, UUID object IDs, REST + GraphQL + SPA. All routes require a bearer token except health, login, seed manifest and the two deliberate auth-bypass seeds.</p>
+  <form id="f">
+    <input id="tenant" value="alpha" aria-label="tenant">
+    <input id="user" value="user" aria-label="user">
+    <input id="password" value="lab-password" aria-label="password">
+    <button type="submit">login</button>
+  </form>
+  <pre id="out">ready</pre>
+  <script>
+    document.getElementById('f').addEventListener('submit', async e => {
+      e.preventDefault();
+      const body = {
+        tenant: document.getElementById('tenant').value,
+        user: document.getElementById('user').value,
+        password: document.getElementById('password').value
+      };
+      const r = await fetch('/login', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)});
+      const j = await r.json();
+      document.getElementById('out').textContent = JSON.stringify(j, null, 2);
+    });
+  </script>
+
+
+</div></div>
+<script>
+const proof = document.getElementById('proof');
+window.addEventListener('aegis-xss', function (e) { proof.textContent = 'AEGIS-XSS-CONFIRMED:' + e.detail; });
+const values = ["\u003c!doctype html\u003e\n\u003chtml lang=\"en\"\u003e\n\u003chead\u003e\n  \u003cmeta charset=\"utf-8\"\u003e\n  \u003ctitle\u003eAegis-7 Hardened Lab\u003c/title\u003e\n  \u003cstyle\u003e\n    body { background:#0B0F14; color:#D6E2ED; font-family:ui-monospace,monospace; padding:2rem; }\n    input,button,pre { font-family:inherit; }\n    input,button { background:#111820; color:#00E5A0; border:1px solid #00E5A0; padding:.4rem; }\n    pre { white-space:pre-wrap; border:1px solid #223; padding:1rem; }\n  \u003c/style\u003e\n\u003c/head\u003e\n\u003cbody\u003e\n  \u003ch1\u003eAegis-7 Hardened Lab\u003c/h1\u003e\n  \u003cp\u003eDisposable local target. Two tenants, UUID object IDs, REST + GraphQL + SPA. All routes require a bearer token except health, login, seed manifest and the two deliberate auth-bypass seeds.\u003c/p\u003e\n  \u003cform id=\"f\"\u003e\n    \u003cinput id=\"tenant\" value=\"alpha\" aria-label=\"tenant\"\u003e\n    \u003cinput id=\"user\" value=\"user\" aria-label=\"user\"\u003e\n    \u003cinput id=\"password\" value=\"lab-password\" aria-label=\"password\"\u003e\n    \u003cbutton type=\"submit\"\u003elogin\u003c/button\u003e\n  \u003c/form\u003e\n  \u003cpre id=\"out\"\u003eready\u003c/pre\u003e\n  \u003cscript\u003e\n    document.getElementById('f').addEventListener('submit', async e =\u003e {\n      e.preventDefault();\n      const body = {\n        tenant: document.getElementById('tenant').value,\n        user: document.getElementById('user').value,\n        password: document.getElementById('password').value\n      };\n      const r = await fetch('/login', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)});\n      const j = await r.json();\n      document.getElementById('out').textContent = JSON.stringify(j, null, 2);\n    });\n  \u003c/script\u003e\n\u003c/body\u003e\n\u003c/html\u003e\n"];
+function walk(v, out) {
+  if (typeof v === 'string') { out.push(v); return; }
+  if (Array.isArray(v)) { for (const x of v) walk(x, out); return; }
+  if (v && typeof v === 'object') { for (const k of Object.keys(v)) walk(v[k], out); }
+}
+const found = [];
+walk(values, found);
+for (const value of found) {
+  const node = document.createElement('div');
+  node.innerHTML = value;
+  document.getElementById('sink').appendChild(node);
+}
+</script></body></html>

@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r2-2-BOLA-002",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:53:16.546055843Z",
+  "updatedAt": "2026-11-28T11:53:16.57652398Z",
+  "startedAt": "2026-11-28T11:53:16.546055843Z",
+  "scopeHash": "d53c9a7343ad7fa9148c9b56cb577f7939f0792591420f8c1f9fe337fa270602",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

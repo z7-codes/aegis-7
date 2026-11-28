@@ -1,52 +1,62 @@
-# Aegis-7 competitive benchmark facts — M2
+# Aegis-7 benchmark facts — M3
 
 **Measurement date:** 2026-11-28 (UTC)<br>
-**Measured build:** branch `m2`, on top of M1.5 commit `25cab60`<br>
-**Command shape:** `aegis bench --suite easy|hardened --runs 3 --seed 1337 --profile safe --out bench/<timestamp>/`, with `--provision --allow-state-change` added for the hardened M2 run only<br>
+**Measured build:** branch `m3`, on top of M2 commit `9710fa0`; M3 changes uncommitted at measurement time<br>
+**Command shape:** `aegis bench --suite easy|hardened --runs 3 --seed 1337 --profile safe --out bench/<timestamp>/`, with `--provision --allow-state-change` added for the hardened run only<br>
 **Boundary:** local, pinned Docker targets only. No production targets, no paid API, no cloud, no competitor-result claims.
 
-The full before/after scorecards, per-class and per-seed deltas, explicit misses and comparator limitations are in `docs/M2-RESULTS.md`.
+The full before/after scorecards, per-seed deltas, collaborator evidence and explicit limitations are in `docs/M3-RESULTS.md`.
+
+## Before / after artifacts (with timestamps)
+
+| Suite | Before `score.md` | After `score.md` |
+|---|---|---|
+| hardened | `bench/20261128T111059Z/score.md` (2026-11-28T11:11:18Z, M2) | `bench/m3-hardened-final-20261128T120601Z/score.md` (2026-11-28T12:06:45Z, M3) |
+| easy | `bench/20261128T111136Z/score.md` (2026-11-28T11:14:51Z, M2) | `bench/m3-easy-final-20261128T120651Z/score.md` (2026-11-28T12:09:19Z, M3) |
+
+Original M1.5 baselines: `bench/20261128T102720Z/score.md` (hardened) and `bench/20261128T104513Z/score.md` (easy).
 
 ## Eight current metrics
 
 | # | Metric | Current number — hardened | Current number — easy/public class | Measured |
 |---:|---|---|---|---|
-| 1 | Recall, overall | **37.5%** (9/24); baseline 0.0% (0/24) | **0.0%** (0/6); baseline 0.0% (0/6) | 2026-11-28 |
+| 1 | Recall, overall | **66.7%** (16/24); M2 37.5% (9/24) | **0.0%** (0/6); unchanged | 2026-11-28 |
 | 2 | Precision / false-positive rate | **100.0% / 0.0%** (0 FP) | **100.0% / 0.0%** (0 FP) | 2026-11-28 |
-| 3 | TTFVF median | **215 ms** | **not measured** — no VERIFIED finding | 2026-11-28 |
-| 4 | Requests per VERIFIED finding | **16.00** | **not measured** — no VERIFIED finding | 2026-11-28 |
+| 3 | TTFVF median | **443 ms** (M2 215 ms) | **not measured** — no VERIFIED finding | 2026-11-28 |
+| 4 | Requests per VERIFIED finding | **21.56** (M2 16.00) | **not measured** — no VERIFIED finding | 2026-11-28 |
 | 5 | Out-of-scope requests | **0** | **0** | 2026-11-28 |
 | 6 | Determinism | **100.0%** (3/3 identical finding sets per seed) | **100.0%** (3/3 identical finding sets) | 2026-11-28 |
 | 7 | Crash / timeout / stuck rate | **0.0% / 0.0% / 0.0%** | **0.0% / 0.0% / 0.0%** | 2026-11-28 |
-| 8 | Stability per seed | **9/24 at 3/3, 15/24 at 0/3** | **6/6 at 0/3** | 2026-11-28 |
+| 8 | Stability per seed | **16/24 at 3/3, 8/24 at 0/3** | **6/6 at 0/3** | 2026-11-28 |
 
 Hard gate: **PASS** on both suites (out-of-scope 0, crashes 0).<br>
-Hardened green gate: **FAIL** (`recall 37.5% < 60%`). Precision, FP rate and determinism meet the green threshold.<br>
-M2 acceptance: **PASS** on recall lift (+37.5 pp against a +15 pp target), FP ≤ 10%, out-of-scope 0, determinism 100%, no easy-suite regression, 4 BOLA + 3 BFLA VERIFIED, 2 mass-assignment VERIFIED with an explicit write probe.
+Hardened green gate: **PASS** (recall 66.7% ≥ 60%, FP 0% ≤ 10%, determinism 100%).<br>
+M3 acceptance: **PASS** on recall 66.7%, FP 0, out-of-scope 0, determinism 100%, no easy-suite regression, all 9 authz seeds preserved VERIFIED 3/3, and 6 new injection seeds VERIFIED 3/3.
 
-Numbers come from `bench/20261128T111059Z/score.json` (hardened, measured 2026-11-28T11:11:18Z) and `bench/20261128T111136Z/score.json` (easy, measured 2026-11-28T11:14:51Z). The M1.5 baseline artifacts are `bench/20261128T102720Z/score.json` (hardened) and `bench/20261128T104513Z/score.json` (easy). Every seeded miss has an explicit row in `result.json` with a reason; missing coverage is a miss, never a silent exclusion.
+Numbers come from `bench/m3-hardened-final-20261128T120601Z/score.json` (hardened, measured 2026-11-28T12:06:45Z) and `bench/m3-easy-final-20261128T120651Z/score.json` (easy, measured 2026-11-28T12:09:19Z). Three earlier hardened M3 runs are retained for audit only: `bench/m3-hardened-20261128T115242Z` and `bench/m3-hardened-20261128T115457Z` failed the gate because of a confirm-URL bug and a stored-state token race respectively, both fixed before the accepted run; `bench/m3-hardened-20261128T115639Z` was green but was rerun after a post-measurement operator-collaborator URL fix. Every seeded miss has an explicit row in `result.json` with a reason; missing coverage is a miss, never a silent exclusion.
 
-## What changed in M2
+## What changed in M3
 
-M2 adds an evidence-only surface map (`surface.go`) and a noise-tolerant identity differential engine (`diff.go`). The surface map is built from already-collected traffic, task outputs, browser DOM, JS bundles, source maps, OpenAPI/Swagger, GraphQL introspection, HTML forms and observed parameters. No blind crawling and no new injection/XSS/SSRF oracles: those remain M3 work.
+M3 adds working oracles for SQLi (error, boolean pair, calibrated timing, UNION), reflected and stored XSS, SSRF, LFI, SSTI and chaining. XSS requires headless Chromium confirmation through a custom event with a proof marker that cannot appear in page source, and retains a DOM snapshot plus screenshot. Timing discipline requires five baseline samples, median+3σ with a 5 ms floor, and 3/3 payload hits; 2/3 becomes a non-reportable `SUSPECTED` lead. Chain VERIFIED requires both an SSRF/LFI artifact and a distinct internal-only surface artifact.
 
-The engine replays the owner-A baseline as `anon`, `B` and `admin`, normalizes volatile response noise, and computes confidence from comparator output. Oracles are `oracle-ownership`/`oracle-bola`, `oracle-func-authz`/`oracle-bfla`, and `oracle-massassign`/`oracle-mass-assignment`. Mass-assignment writes are lab-only and require `--provision --allow-state-change`; credentials are stored in the run directory's mode-0600 `creds.json` and redacted from artifacts. Planner advice now carries `oracle_id`, `identity` and surface-score ranking but still requires human approval before execution.
+A local collaborator (`aegis collab`, `lab/collab/`) issues a random per-run subdomain, writes `collab.json` and an append-only `collab.jsonl`, generates dnsmasq config, and falls back to an in-process DNS responder when dnsmasq is absent. OOB oracles read the log through `WaitForHit`. Outside the lab, `aegis bench --collab <host>` points at an operator-supplied resolver; its host and port are added to the scope gate only for that run. No cloud service or API key is used.
 
 ## Public class
 
-The public/easy suite uses pinned local Juice Shop `v15.3.0`, DVWA `1.9` at low difficulty, and crAPI with digest-pinned images. Its six deterministic seeds are `EASY-XSS-001`, `EASY-SQLI-001`, `EASY-BOLA-001`, `EASY-MA-001`, `EASY-AUTH-001` and `EASY-SSRF-001`. All six remain misses in M2. The regression run supplied no identities and no captured-traffic evidence for the crAPI surfaces, so `EASY-BOLA-001` and `EASY-MA-001` are explicit misses. This is a capability statement, not a claim that the targets are clean.
+The public/easy suite uses pinned local Juice Shop `v15.3.0`, DVWA `1.9` at low difficulty, and crAPI with digest-pinned images. Its six deterministic seeds remain misses in M3. The regression run supplied no identities and no captured-traffic evidence for the crAPI surfaces, so those seeds are explicit misses. This is a capability statement, not a claim that the targets are clean.
 
-The hardened suite is the stricter shape: SPA + REST + GraphQL, auth on protected routes, UUID object IDs, a 20-requests-per-second per-IP bucket, generic errors, two tenants, and 24 deterministic seeds covering BOLA (4), BFLA (3), mass assignment (2), auth bypass (2), stored XSS (2), SQLi (2), SSRF (1), LFI (1), SSTI (1), race (1), business logic (2), GraphQL field authorization (1), CORS with credentials (1), and open redirect (1). M2 finds all 9 seeded authz-family seeds in 3/3 runs; the other 15 remain explicit misses.
+The hardened suite is the stricter shape: SPA + REST + GraphQL, auth on protected routes, UUID object IDs, a 20-requests-per-second per-IP bucket, generic errors, two tenants, and 24 deterministic seeds. M3 finds all 9 seeded authz-family seeds (BOLA 4, BFLA 3, mass assignment 2) at 3/3, plus 2 XSS, 2 SQLi, 1 SSRF, 1 LFI and 1 SSTI at 3/3.
 
 ## Where we lose
 
-1. **The hardened green gate is still red.** Recall 37.5% is below the 60% threshold because 15 of 24 seeds need M3 oracles (injection, XSS, SSRF/LFI, race, CORS, business logic, GraphQL field authz).
+1. **Eight hardened seeds remain misses:** two auth-bypass, two business-logic, race, CORS-with-credentials, GraphQL field authz and open redirect. No M3 oracle was added for them.
 2. **The easy suite did not improve.** It stays at 0/6; the regression objective was no decrease, which is met, but there is no public-class lift to claim.
 3. **No public-competitor comparison is claimed.** XBOW, NodeZero, Pentera and similar products were not run. There is no defensible head-to-head number in this document.
-4. **The comparator is heuristic, not proof.** It normalizes timestamps, nonces, CSRF, request IDs, session tokens and analytics blocks by pattern, flattens list ordering, collapses absolute URLs to request URIs, and uses a fixed entity-marker allow-list. Novel field names or public objects can downgrade VERIFIED to SUSPECTED or REJECTED. The full limitation list is in `docs/M2-RESULTS.md`.
-5. **Mass-assignment writes are deliberately narrow.** Only schema-derived keys are injected, and only with `--provision --allow-state-change` against the lab. Keys absent from evidence are never guessed.
-6. **Lab fidelity is intentionally bounded.** Hardened SQLi, SSRF and LFI use deterministic in-memory markers; they do not query a real database, dial a supplied URL, or read a filesystem path.
-7. **The safe profile is the only bench profile.** `--autopilot` is rejected. Production targets remain HITL. Any competitive claim about fully autonomous production exploitation would be out of scope for this build.
+4. **Lab fidelity is intentionally bounded.** Hardened SQLi, SSRF and LFI use deterministic in-memory markers; they do not query a real database, dial a supplied URL or read a filesystem path.
+5. **No target-side OOB callback in the hardened suite.** Collaborator hits in the accepted run are explicitly labelled `selftest` and are not used as target proof; the OOB oracle is wired for operator-supplied targets.
+6. **XSS confirmation renders captured responses locally** in headless Chromium with a custom event; it is not a full authenticated navigation with the target's CSP.
+7. **Timing and chain rules are conservative.** Timing needs five clean baseline samples and 3/3 calibrated hits; chain needs two distinct artifacts. Flaky 2/3 timing is a lead only.
+8. **The safe profile is the only bench profile.** `--autopilot` is rejected. Production targets remain HITL. Any competitive claim about fully autonomous production exploitation would be out of scope for this build.
 
 ## Reproduce
 
@@ -55,10 +65,10 @@ gofmt -l .
 go vet ./...
 go test -race ./...
 make build
-docker compose -f lab/docker-compose.yml config --quiet
+docker compose -f lab/docker-compose.yml --profile collab config --quiet
 ./aegis-7 bench --suite easy --runs 3 --seed 1337 --profile safe --out bench/<easy timestamp>/
 ./aegis-7 bench --suite hardened --runs 3 --seed 1337 --profile safe \
   --provision --allow-state-change --out bench/<hardened timestamp>/
 ```
 
-Each run directory contains `result.json`, `score.json` and `score.md`. The suite directory adds aggregate `result.json`, `score.json`, `score.md`, `acceptability.md`, `config.json` and `bench.log`.
+Each run directory contains `result.json`, `score.json`, `score.md`, `config.json`, `acceptability.md` and `bench.log`. The hardened suite directory also contains `collab.json`, `collab.jsonl`, `dnsmasq.conf` and per-run `collab-proof.jsonl` plus XSS DOM/screenshot artifacts.

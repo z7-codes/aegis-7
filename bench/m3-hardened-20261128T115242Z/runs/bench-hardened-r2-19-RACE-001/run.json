@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r2-19-RACE-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:53:26.351321792Z",
+  "updatedAt": "2026-11-28T11:53:26.3766903Z",
+  "startedAt": "2026-11-28T11:53:26.351321792Z",
+  "scopeHash": "cd3a39faf754753978e648c231259082da59ba6e66eac499aa2f10abb627bbda",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

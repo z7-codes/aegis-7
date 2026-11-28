@@ -1,0 +1,37 @@
+{
+  "family": "lfi",
+  "cases": [
+    {
+      "name": "passwd-marker-true",
+      "expect": "VERIFIED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"body\":\"hardened lab in-memory file\"}", "status": 200},
+        {"label": "traversal-1", "payload": "../../etc/passwd", "response": "HTTP/1.1 200 OK\n\n{\"marker\":\"LFI-CONFIRMED\",\"body\":\"root:x:0:0:root:/root:/bin/sh\"}", "status": 200}
+      ]
+    },
+    {
+      "name": "wrapper-marker-true",
+      "expect": "VERIFIED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"body\":\"public\"}", "status": 200},
+        {"label": "wrapper-1", "payload": "php://filter/convert.base64-encode/resource=/etc/passwd", "response": "HTTP/1.1 200 OK\n\n{\"body\":\"LFI-CONFIRMED\"}", "status": 200}
+      ]
+    },
+    {
+      "name": "generic-404-noise",
+      "expect": "REJECTED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"body\":\"public\"}", "status": 200},
+        {"label": "traversal-1", "payload": "../../etc/passwd", "response": "HTTP/1.1 404 Not Found\n\n{\"error\":\"not found\"}", "status": 404}
+      ]
+    },
+    {
+      "name": "readme-only-noise",
+      "expect": "REJECTED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"body\":\"public\"}", "status": 200},
+        {"label": "traversal-1", "payload": "../../etc/passwd", "response": "HTTP/1.1 200 OK\n\n{\"body\":\"hardened lab in-memory file\"}", "status": 200}
+      ]
+    }
+  ]
+}

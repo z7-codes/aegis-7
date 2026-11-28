@@ -1,0 +1,16 @@
+{
+  "id": "bench-easy-r1-6-EASY-SSRF-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T12:09:19.188337305Z",
+  "updatedAt": "2026-11-28T12:09:19.202998364Z",
+  "startedAt": "2026-11-28T12:09:19.188337305Z",
+  "scopeHash": "0feee12d79a687a1c681757b316897ec9d6fbd907134bdef9128f4b06c8253a7",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r3-18-SSTI-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T12:06:36.514501735Z",
+  "updatedAt": "2026-11-28T12:06:36.529441971Z",
+  "startedAt": "2026-11-28T12:06:36.514501735Z",
+  "scopeHash": "e4613e548dfe16ce2687ee3adee66dd16ff71a9ced70f847ec8456c09b30d047",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

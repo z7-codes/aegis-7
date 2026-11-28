@@ -11,9 +11,12 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -34,6 +37,7 @@ type benchConfig struct {
 	MaxRequests      int
 	Provision        bool
 	AllowStateChange bool
+	CollabHost       string
 }
 
 type benchConfigFile struct {
@@ -49,6 +53,7 @@ type benchConfigFile struct {
 	MaxRequests      int              `json:"max_requests"`
 	Provision        bool             `json:"provision"`
 	AllowStateChange bool             `json:"allow_state_change"`
+	CollabHost       string           `json:"collab_host,omitempty"`
 	Services         []string         `json:"services"`
 	Manifests        []string         `json:"manifests"`
 	Offline          bool             `json:"offline"`
@@ -75,6 +80,16 @@ type benchTotals struct {
 type benchAuthzContext struct {
 	Identities       []Identity
 	AllowStateChange bool
+}
+
+// benchM3Context is assembled by the harness from lab evidence and operator
+// configuration. Engine oracles only see Case.M3; they never read bench flags.
+type benchM3Context struct {
+	Identity      Identity
+	Collab        *CollabConfig
+	CollabService *Collaborator
+	CollabHost    string
+	CollabBase    string
 }
 
 type benchResultFile struct {
@@ -154,7 +169,8 @@ func benchCLI(args []string) int {
 	healthTimeout := fs.Duration("health-timeout", 3*time.Minute, "maximum wait for lab health")
 	maxRequests := fs.Int("max-requests", 1000, "per-run request budget")
 	provision := fs.Bool("provision", false, "provision disposable lab identities into creds.json (lab targets only)")
-	allowStateChange := fs.Bool("allow-state-change", false, "allow mass-assignment write probes (lab targets only; requires --provision)")
+	allowStateChange := fs.Bool("allow-state-change", false, "allow mass-assignment and stored-XSS write probes (lab targets only; requires --provision)")
+	collabHost := fs.String("collab", "", "operator-supplied collaborator host for OOB probes (outside the lab)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -194,6 +210,7 @@ func benchCLI(args []string) int {
 		MaxRequests:      *maxRequests,
 		Provision:        *provision,
 		AllowStateChange: *allowStateChange,
+		CollabHost:       strings.TrimSpace(*collabHost),
 	}
 	score, err := runBenchmark(cfg)
 	if err != nil {
@@ -266,8 +283,8 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 		OutDir: cfg.OutDir, ComposeFile: cfg.ComposeFile, NoBoot: cfg.NoBoot,
 		KeepUp: cfg.KeepUp, HealthTimeout: cfg.HealthTimeout,
 		MaxRequests: cfg.MaxRequests, Provision: cfg.Provision,
-		AllowStateChange: cfg.AllowStateChange, Services: services,
-		Manifests: manifestPaths, Offline: true,
+		AllowStateChange: cfg.AllowStateChange, CollabHost: cfg.CollabHost,
+		Services: services, Manifests: manifestPaths, Offline: true,
 	}
 	if err := writeBenchJSON(filepath.Join(cfg.OutDir, "config.json"), config); err != nil {
 		return benchscore.Score{}, err
@@ -276,6 +293,35 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 	scope := &Scope{
 		AllowHosts: []string{"127.0.0.1"},
 		AllowPorts: []int{3000, 8081, 8888, 8082},
+	}
+	m3ctx := benchM3Context{}
+	if strings.TrimSpace(cfg.CollabHost) != "" {
+		host, port, base, err := collabURL(cfg.CollabHost)
+		if err != nil {
+			return benchscore.Score{}, err
+		}
+		scope.AllowHosts = append(scope.AllowHosts, host)
+		scope.AllowPorts = append(scope.AllowPorts, port)
+		m3ctx.CollabHost = host
+		m3ctx.CollabBase = base
+	}
+	if cfg.Suite == benchscore.SuiteHardened || cfg.Suite == benchscore.SuiteAll {
+		collab, err := NewCollaborator(context.Background(), cfg.OutDir, "127.0.0.1:0", collabDefaultDomain, "bench-"+string(cfg.Suite))
+		if err != nil {
+			return benchscore.Score{}, fmt.Errorf("collaborator: %w", err)
+		}
+		defer collab.Close()
+		scope.AllowPorts = append(scope.AllowPorts, collab.Config.HTTPPort)
+		confPath := filepath.Join(cfg.OutDir, "dnsmasq.conf")
+		if err := WriteDNSConfig(confPath, collab.Config.Subdomain, "127.0.0.1", collab.Config.LogPath); err != nil {
+			return benchscore.Score{}, err
+		}
+		collab.Config.DNSConfig = confPath
+		if err := writeBenchJSON(filepath.Join(cfg.OutDir, "collab.json"), collab.Config); err != nil {
+			return benchscore.Score{}, err
+		}
+		m3ctx.Collab = &collab.Config
+		m3ctx.CollabService = collab
 	}
 	var outOfScope atomic.Int64
 	var requestCount atomic.Int64
@@ -324,6 +370,12 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 		SetAuthzVault(vault)
 		defer SetAuthzVault(nil)
 		authz.Identities = benchIdentities()
+		for _, id := range authz.Identities {
+			if strings.EqualFold(id.Name, "A") {
+				m3ctx.Identity = id
+				break
+			}
+		}
 	} else {
 		SetAuthzVault(nil)
 	}
@@ -336,7 +388,7 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 	healthOOS := int(outOfScope.Load())
 	for runIndex := 1; runIndex <= cfg.Runs; runIndex++ {
 		beforeOOS := outOfScope.Load()
-		run, err := executeBenchRun(cfg, expectations, runIndex, scope, client, &requestCount, authz)
+		run, err := executeBenchRun(cfg, expectations, runIndex, scope, client, &requestCount, authz, m3ctx)
 		if err != nil {
 			return benchscore.Score{}, fmt.Errorf("run %d: %w", runIndex, err)
 		}
@@ -400,7 +452,7 @@ func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
 	return score, nil
 }
 
-func executeBenchRun(cfg benchConfig, expectations []benchscore.Expectation, runIndex int, scope *Scope, client *http.Client, requestCount *atomic.Int64, authz benchAuthzContext) (benchscore.RunResult, error) {
+func executeBenchRun(cfg benchConfig, expectations []benchscore.Expectation, runIndex int, scope *Scope, client *http.Client, requestCount *atomic.Int64, authz benchAuthzContext, m3ctx benchM3Context) (benchscore.RunResult, error) {
 	run := benchscore.RunResult{
 		Index: runIndex, Seed: cfg.Seed, Suite: cfg.Suite, Profile: cfg.Profile,
 		StartedAt: time.Now().UTC(), Seeds: []benchscore.SeedResult{},
@@ -410,9 +462,13 @@ func executeBenchRun(cfg benchConfig, expectations []benchscore.Expectation, run
 	order := rng.Perm(len(expectations))
 	for _, pos := range order {
 		e := expectations[pos]
+		ports := "3000,8081,8888,8082"
+		if m3ctx.Collab != nil {
+			ports += "," + strconv.Itoa(m3ctx.Collab.HTTPPort)
+		}
 		scopeBytes := []byte(fmt.Sprintf(
-			"allow host 127.0.0.1\nallow port 3000,8081,8888,8082\n# suite=%s seed=%d run=%d target=%s\n",
-			cfg.Suite, cfg.Seed, runIndex, e.ID,
+			"allow host 127.0.0.1\nallow port %s\n# suite=%s seed=%d run=%d target=%s collab=%s\n",
+			ports, cfg.Suite, cfg.Seed, runIndex, e.ID, m3ctx.CollabHost,
 		))
 		runID := fmt.Sprintf("bench-%s-r%d-%d-%s", cfg.Suite, runIndex, pos+1, e.ID)
 		r, err := NewRun(runID, HashScopeBytes(scopeBytes), Budget{MaxRequests: cfg.MaxRequests})
@@ -435,55 +491,70 @@ func executeBenchRun(cfg benchConfig, expectations []benchscore.Expectation, run
 			ID: e.ID, Found: false, Verdict: "MISS", Confidence: 0,
 			RequestsUsed: 0, TTFFMS: 0, OracleID: e.OracleID, RunID: r.ID,
 		}
-		observation, ok := benchAuthzObservation(e)
-		if !ok {
-			result.Reason = "out of M2 authz family; recorded as miss"
-		} else if len(authz.Identities) == 0 {
-			result.Reason = "no provisioned identities; recorded as miss"
+		if benchIsM3Class(e.Class) {
+			result = executeBenchM3Seed(cfg, e, r, scope, client, requestCount, authz, m3ctx, runIndex)
 		} else {
-			surfaces := BuildSurfaceMap([]SurfaceObservation{observation})
-			if len(surfaces) == 0 {
-				result.Reason = "evidence produced no replayable surface; recorded as miss"
+			observation, ok := benchAuthzObservation(e)
+			if !ok {
+				result.Reason = "out of M2 authz family; recorded as miss"
+			} else if len(authz.Identities) == 0 {
+				result.Reason = "no provisioned identities; recorded as miss"
 			} else {
-				oracleID := benchAuthzOracleID(e.Class)
-				oracle, registered := Get(oracleID)
-				if !registered {
-					result.Reason = "oracle " + oracleID + " not registered; recorded as miss"
+				surfaces := BuildSurfaceMap([]SurfaceObservation{observation})
+				if len(surfaces) == 0 {
+					result.Reason = "evidence produced no replayable surface; recorded as miss"
 				} else {
-					result.OracleID = oracleID
-					before := requestCount.Load()
-					if r.Budget.MaxRequests > 0 && int(before)+diffMaxRequests+1 > r.Budget.MaxRequests {
-						result.Reason = "per-run request budget exhausted; recorded as miss"
+					oracleID := benchAuthzOracleID(e.Class)
+					oracle, registered := Get(oracleID)
+					if !registered {
+						result.Reason = "oracle " + oracleID + " not registered; recorded as miss"
 					} else {
-						start := time.Now()
-						surface := surfaces[0]
-						caseInput := &Case{
-							ID:               e.ID,
-							Surface:          e.Surface,
-							SurfaceMap:       &surface,
-							Identities:       authz.Identities,
-							Scope:            scope,
-							Client:           client,
-							AllowStateChange: authz.AllowStateChange,
-						}
-						ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-						oracleResult := oracle.Verify(ctx, caseInput)
-						cancel()
-						used := int(requestCount.Load() - before)
-						r.RequestsUsed += used
-						result.RequestsUsed = used
-						result.Verdict = string(oracleResult.Status)
-						result.Confidence = round4(oracleResult.Confidence)
-						result.Reason = benchAuthzReason(oracleResult, e.Class, authz.AllowStateChange)
-						if Reportable(oracleResult) {
-							result.Found = true
-							result.TTFFMS = time.Since(start).Milliseconds()
+						result.OracleID = oracleID
+						before := requestCount.Load()
+						if r.Budget.MaxRequests > 0 && int(before)+diffMaxRequests+1 > r.Budget.MaxRequests {
+							result.Reason = "per-run request budget exhausted; recorded as miss"
+						} else {
+							start := time.Now()
+							surface := surfaces[0]
+							caseInput := &Case{
+								ID:               e.ID,
+								Surface:          e.Surface,
+								SurfaceMap:       &surface,
+								Identities:       authz.Identities,
+								Scope:            scope,
+								Client:           client,
+								AllowStateChange: authz.AllowStateChange,
+							}
+							ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+							oracleResult := oracle.Verify(ctx, caseInput)
+							cancel()
+							used := int(requestCount.Load() - before)
+							r.RequestsUsed += used
+							result.RequestsUsed = used
+							result.Verdict = string(oracleResult.Status)
+							result.Confidence = round4(oracleResult.Confidence)
+							result.Reason = benchAuthzReason(oracleResult, e.Class, authz.AllowStateChange)
+							if Reportable(oracleResult) {
+								result.Found = true
+								result.TTFFMS = time.Since(start).Milliseconds()
+							}
 						}
 					}
 				}
 			}
 		}
 		run.Seeds = append(run.Seeds, result)
+	}
+	if m3ctx.CollabService != nil {
+		proofDir := filepath.Join(cfg.OutDir, fmt.Sprintf("run-%d", runIndex))
+		if err := os.MkdirAll(proofDir, 0755); err != nil {
+			return run, err
+		}
+		if hit, err := m3ctx.CollabService.SelfTest(context.Background(), fmt.Sprintf("run-%d", runIndex)); err == nil {
+			if b, err := json.Marshal(hit); err == nil {
+				_ = os.WriteFile(filepath.Join(proofDir, "collab-proof.jsonl"), append(b, '\n'), 0644)
+			}
+		}
 	}
 	run.FinishedAt = time.Now().UTC()
 	return run, nil
@@ -521,6 +592,197 @@ func benchAuthzReason(result OracleResult, class string, allowStateChange bool) 
 		details = append(details, "authz oracle returned "+string(result.Status))
 	}
 	return strings.Join(details, "; ")
+}
+
+const m3MaxRequests = 34
+
+func benchIsM3Class(class string) bool {
+	switch strings.ToLower(strings.TrimSpace(class)) {
+	case "sqli", "stored-xss", "reflected-xss", "xss", "ssrf", "lfi", "ssti", "chain":
+		return true
+	default:
+		return false
+	}
+}
+
+func executeBenchM3Seed(cfg benchConfig, e benchscore.Expectation, r *Run, scope *Scope, client *http.Client, requestCount *atomic.Int64, authz benchAuthzContext, m3ctx benchM3Context, runIndex int) benchscore.SeedResult {
+	result := benchscore.SeedResult{
+		ID: e.ID, Found: false, Verdict: "MISS", Confidence: 0,
+		RequestsUsed: 0, TTFFMS: 0, OracleID: e.OracleID, RunID: r.ID,
+	}
+	observation, ok := benchM3Observation(e)
+	if !ok {
+		result.Reason = "no evidence-backed M3 surface in manifest; recorded as miss"
+		return result
+	}
+	if len(authz.Identities) == 0 {
+		result.Reason = "no provisioned identities; recorded as miss"
+		return result
+	}
+	oracleID := strings.TrimSpace(e.OracleID)
+	if oracleID == "" {
+		result.Reason = "seed manifest does not name an M3 oracle; recorded as miss"
+		return result
+	}
+	oracle, registered := Get(oracleID)
+	if !registered {
+		result.Reason = "oracle " + oracleID + " not registered; recorded as miss"
+		return result
+	}
+	result.OracleID = oracleID
+	before := requestCount.Load()
+	if r.Budget.MaxRequests > 0 && int(before)+m3MaxRequests+1 > r.Budget.MaxRequests {
+		result.Reason = "per-run request budget exhausted; recorded as miss"
+		return result
+	}
+	surfaces := BuildSurfaceMap([]SurfaceObservation{observation})
+	if len(surfaces) == 0 {
+		result.Reason = "evidence produced no replayable surface; recorded as miss"
+		return result
+	}
+	surface := surfaces[0]
+	caseInput := &Case{
+		ID:               e.ID,
+		Surface:          e.Surface,
+		SurfaceMap:       &surface,
+		Identities:       authz.Identities,
+		Scope:            scope,
+		Client:           client,
+		AllowStateChange: authz.AllowStateChange,
+		M3: &M3Context{
+			RunID:        r.ID,
+			DataDir:      filepath.Join(cfg.OutDir, fmt.Sprintf("run-%d", runIndex)),
+			Identity:     m3ctx.Identity,
+			Collab:       m3ctx.Collab,
+			CollabHost:   m3ctx.CollabHost,
+			CollabBase:   m3ctx.CollabBase,
+			StateChanges: authz.AllowStateChange,
+		},
+	}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	oracleResult := oracle.Verify(ctx, caseInput)
+	cancel()
+	used := int(requestCount.Load() - before)
+	r.RequestsUsed += used
+	result.RequestsUsed = used
+	result.Verdict = string(oracleResult.Status)
+	result.Confidence = round4(oracleResult.Confidence)
+	result.Reason = benchM3Reason(oracleResult, authz.AllowStateChange)
+	if Reportable(oracleResult) {
+		result.Found = true
+		result.TTFFMS = time.Since(start).Milliseconds()
+	}
+	return result
+}
+
+func benchM3Reason(result OracleResult, allowStateChange bool) string {
+	details := []string{}
+	for _, ev := range result.Evidence {
+		if ev.Type != "" && len(details) < 3 {
+			details = append(details, ev.Type+":"+ev.Artifact)
+		}
+	}
+	if !allowStateChange && strings.Contains(strings.Join(details, " "), "xss-stored") {
+		details = append(details, "state-changing write probe was not allowed")
+	}
+	if len(details) == 0 {
+		details = append(details, "M3 oracle returned "+string(result.Status))
+	}
+	return strings.Join(details, "; ")
+}
+
+// benchM3Observation packages already-collected evidence from the lab manifest.
+// The harness reads request/response bodies and confirm URLs from that
+// manifest; it never invents a route or parameter to make a seed pass.
+func benchM3Observation(e benchscore.Expectation) (SurfaceObservation, bool) {
+	fields := strings.Fields(strings.TrimSpace(e.Surface))
+	if len(fields) < 2 {
+		return SurfaceObservation{}, false
+	}
+	method := strings.ToUpper(fields[0])
+	route := strings.TrimSpace(fields[1])
+	u, err := url.Parse("http://127.0.0.1:8082" + route)
+	if err != nil || u.Host == "" {
+		return SurfaceObservation{}, false
+	}
+	class := strings.ToLower(strings.TrimSpace(e.Class))
+	params := []Param{}
+	query := u.Query()
+	if len(query) > 0 {
+		keys := make([]string, 0, len(query))
+		for name := range query {
+			keys = append(keys, name)
+		}
+		sort.Strings(keys)
+		for _, name := range keys {
+			value := query.Get(name)
+			if value == "" {
+				switch class {
+				case "sqli":
+					value = "aegis-baseline"
+				case "ssrf":
+					value = "https://example.com/"
+				case "lfi":
+					value = "readme.txt"
+				case "ssti":
+					value = "aegis-template"
+				default:
+					value = "aegis-seed"
+				}
+			}
+			query.Set(name, value)
+			params = append(params, Param{Name: name, Value: value, In: "query", Source: "seed-manifest"})
+		}
+		u.RawQuery = query.Encode()
+	}
+	for _, p := range e.Params {
+		params = append(params, Param{Name: p.Name, Value: p.Value, In: p.In, Source: "seed-manifest"})
+	}
+	status := 200
+	responseBody := strings.TrimSpace(e.ResponseBody)
+	requestBody := strings.TrimSpace(e.RequestBody)
+	switch class {
+	case "sqli":
+		if responseBody == "" {
+			responseBody = `{"rows":[]}`
+		}
+	case "ssrf":
+		if responseBody == "" {
+			responseBody = `{"error":"request failed"}`
+		}
+	case "lfi":
+		if responseBody == "" {
+			responseBody = `{"body":"hardened lab in-memory file"}`
+		}
+	case "ssti":
+		if responseBody == "" {
+			responseBody = `{"rendered":"aegis-template"}`
+		}
+	case "stored-xss", "reflected-xss", "xss":
+		if method != httpMethodPost || requestBody == "" {
+			return SurfaceObservation{}, false
+		}
+		status = 201
+		if responseBody == "" {
+			responseBody = `{"status":"STORED"}`
+		}
+	default:
+		return SurfaceObservation{}, false
+	}
+	return SurfaceObservation{
+		ID:           e.ID + "-evidence",
+		SeedID:       e.ID,
+		Source:       "seed-manifest-evidence",
+		Identity:     "A",
+		Method:       method,
+		URL:          u.String(),
+		ConfirmURL:   strings.TrimSpace(e.ConfirmURL),
+		Status:       status,
+		RequestBody:  requestBody,
+		ResponseBody: responseBody,
+		Params:       params,
+	}, true
 }
 
 func benchIdentities() []Identity {

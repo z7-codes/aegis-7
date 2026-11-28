@@ -42,6 +42,9 @@ func TestOracleRegistry(t *testing.T) {
 		"oracle-reflection", "oracle-status-diff",
 		"oracle-ownership", "oracle-bola", "oracle-func-authz", "oracle-bfla",
 		"oracle-massassign", "oracle-mass-assignment",
+		"oracle-sqli", "oracle-xss-reflected", "oracle-reflected-xss",
+		"oracle-xss-stored", "oracle-stored-xss", "oracle-ssrf", "oracle-lfi",
+		"oracle-ssti", "oracle-chain",
 	}
 	ids := OracleIDs()
 	registered := map[string]bool{}

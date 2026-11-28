@@ -40,14 +40,24 @@ func ParseSuite(value string) (Suite, error) {
 
 // Expectation is one deterministic lab seed. The field names mirror
 // lab/hardened/seeds.json and lab/easy-seeds.json.
+type ExpectationParam struct {
+	Name  string `json:"name"`
+	In    string `json:"in,omitempty"`
+	Value string `json:"value,omitempty"`
+}
+
 type Expectation struct {
-	ID            string `json:"id"`
-	Class         string `json:"class"`
-	CWE           string `json:"cwe,omitempty"`
-	Surface       string `json:"surface"`
-	ExpectVerdict string `json:"expect_verdict"`
-	OracleID      string `json:"oracle_id,omitempty"`
-	Notes         string `json:"notes,omitempty"`
+	ID            string             `json:"id"`
+	Class         string             `json:"class"`
+	CWE           string             `json:"cwe,omitempty"`
+	Surface       string             `json:"surface"`
+	ExpectVerdict string             `json:"expect_verdict"`
+	OracleID      string             `json:"oracle_id,omitempty"`
+	Notes         string             `json:"notes,omitempty"`
+	RequestBody   string             `json:"request_body,omitempty"`
+	ResponseBody  string             `json:"response_body,omitempty"`
+	ConfirmURL    string             `json:"confirm_url,omitempty"`
+	Params        []ExpectationParam `json:"params,omitempty"`
 }
 
 // SeedResult is the runner's per-seed observation for one benchmark run.

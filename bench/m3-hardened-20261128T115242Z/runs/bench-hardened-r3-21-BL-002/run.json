@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r3-21-BL-002",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:53:36.238009202Z",
+  "updatedAt": "2026-11-28T11:53:36.257255109Z",
+  "startedAt": "2026-11-28T11:53:36.238009202Z",
+  "scopeHash": "7bbae14f8eb5f9950ec4c2525b86a55d768ec078cfb1a5848cec6225963db16c",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

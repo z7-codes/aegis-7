@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r1-17-LFI-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:55:00.784572609Z",
+  "updatedAt": "2026-11-28T11:55:00.811949658Z",
+  "startedAt": "2026-11-28T11:55:00.784572609Z",
+  "scopeHash": "9369ba6ddca9f3a146006eeb9322f1264119f75d316d7ff0492e587a8d5a4fa8",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

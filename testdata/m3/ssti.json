@@ -1,0 +1,37 @@
+{
+  "family": "ssti",
+  "cases": [
+    {
+      "name": "jinja-arithmetic-true",
+      "expect": "VERIFIED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"rendered\":\"aegis-template\"}", "status": 200},
+        {"label": "polyglot-1", "payload": "{{7*7}}", "response": "HTTP/1.1 200 OK\n\n{\"rendered\":\"49\"}", "status": 200}
+      ]
+    },
+    {
+      "name": "dollar-arithmetic-true",
+      "expect": "VERIFIED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"rendered\":\"aegis-template\"}", "status": 200},
+        {"label": "polyglot-2", "payload": "${7*7}", "response": "HTTP/1.1 200 OK\n\n{\"result\":\"49\"}", "status": 200}
+      ]
+    },
+    {
+      "name": "literal-reflection-noise",
+      "expect": "REJECTED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"rendered\":\"aegis-template\"}", "status": 200},
+        {"label": "polyglot-1", "payload": "{{7*7}}", "response": "HTTP/1.1 200 OK\n\n{\"rendered\":\"{{7*7}}\"}", "status": 200}
+      ]
+    },
+    {
+      "name": "generic-404-with-number-noise",
+      "expect": "REJECTED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"count\":49}", "status": 200},
+        {"label": "polyglot-1", "payload": "{{7*7}}", "response": "HTTP/1.1 404 Not Found\n\n{\"count\":49,\"error\":\"not found\"}", "status": 404}
+      ]
+    }
+  ]
+}

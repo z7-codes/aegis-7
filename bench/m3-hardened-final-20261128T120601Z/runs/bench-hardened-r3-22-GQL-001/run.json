@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r3-22-GQL-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T12:06:41.293312643Z",
+  "updatedAt": "2026-11-28T12:06:41.306079493Z",
+  "startedAt": "2026-11-28T12:06:41.293312643Z",
+  "scopeHash": "bb01bb29e2064123b074d7fea7f52f3bfbaa6642e65c2ebc1cb8abcc8d16e2bc",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

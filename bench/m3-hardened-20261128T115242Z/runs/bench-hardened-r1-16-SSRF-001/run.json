@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r1-16-SSRF-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:53:10.87753376Z",
+  "updatedAt": "2026-11-28T11:53:10.900187514Z",
+  "startedAt": "2026-11-28T11:53:10.87753376Z",
+  "scopeHash": "9e292777fed5d810104badf10287408eeb524e6f6f1860077340be837c37762a",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r1-24-REDIRECT-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:56:41.565877618Z",
+  "updatedAt": "2026-11-28T11:56:41.593086255Z",
+  "startedAt": "2026-11-28T11:56:41.565877618Z",
+  "scopeHash": "c25a761b3ef3b81c2cae2addc363daa0960d3cdd2ba75b5c5564c7d5d71450fc",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}
