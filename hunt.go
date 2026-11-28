@@ -815,8 +815,10 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 			continue
 		}
 		for _, call := range task.ToolCalls {
+			// Only an executed (or manually logged) call consumes a candidate.
+			// A queued approval must stay recoverable in advice until it runs.
 			status := strings.ToLower(strings.TrimSpace(call.Status))
-			if status == "rejected" || status == "failed" {
+			if status != "running" && status != "done" && status != "logged" {
 				continue
 			}
 			at, err := time.Parse(time.RFC3339, strings.TrimSpace(call.At))

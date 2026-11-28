@@ -111,8 +111,9 @@ func TestHuntAdviceIsScopeBoundAndDedupes(t *testing.T) {
 	}
 
 	chosen := first.Recommendation
+	// Only an executed call consumes a candidate; a queued proposal stays visible.
 	task.ToolCalls = append(task.ToolCalls, ToolCall{
-		ID: "call-1", Tool: chosen.Tool, Params: chosen.Params, Status: "proposed", At: now(),
+		ID: "call-1", Tool: chosen.Tool, Params: chosen.Params, Status: "done", At: now(),
 	})
 	second, err := huntAdvice(st, task.ID, 5)
 	if err != nil {
@@ -425,5 +426,89 @@ func TestHuntAdviceResuggestsRejectedAndExpiredCalls(t *testing.T) {
 	}
 	if !contains(afterExpiry) {
 		t.Fatalf("call outside dedupe TTL was not re-suggested: %+v", afterExpiry)
+	}
+}
+
+func TestQueueHuntAdviceDoesNotConsumeUnrunCandidates(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	for _, tool := range st.Tools {
+		tool.Path = "/bin/true"
+		tool.Detected = true
+	}
+	traffic := []*TrafficEntry{
+		{ID: "traf-graphql", URL: "https://lab.example.test/graphql", Method: "GET", Status: 200,
+			Host: "lab.example.test", TaskID: task.ID,
+			ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+			ResponseBody:    `{"data":{"__schema":{}}}`, At: now()},
+	}
+	path := filepath.Join(t.TempDir(), "state.json")
+	store, err := NewStore(path, Brand{Name: "AEGIS-7"}, st.Tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(st *State) error {
+		st.Engagement = Engagement{Username: "z7", MaxRPS: 5, HardMode: true, MinRationale: 20}
+		st.Tasks = []*Task{task}
+		st.Traffic = traffic
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv := newServer(store, http.NotFoundHandler(), nil)
+
+	do := func(method, path, body string, code int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if rec.Code != code {
+			t.Fatalf("%s %s status %d (want %d): %s", method, path, rec.Code, code, rec.Body.String())
+		}
+		return rec
+	}
+
+	rec := do(http.MethodGet, "/api/hunt/advice?taskId=task-hunt&limit=5", "", 200)
+	var advice HuntAdviceResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &advice); err != nil {
+		t.Fatal(err)
+	}
+	if len(advice.Candidates) < 3 {
+		t.Fatalf("need three candidates, got %d", len(advice.Candidates))
+	}
+	ids := []string{advice.Candidates[0].ID, advice.Candidates[1].ID, advice.Candidates[2].ID}
+
+	approvalIDs := []string{}
+	for _, id := range ids {
+		body, _ := json.Marshal(map[string]string{"taskId": task.ID, "candidateId": id})
+		qrec := do(http.MethodPost, "/api/hunt/advice/queue", string(body), 201)
+		var queued struct {
+			Approval Approval `json:"approval"`
+		}
+		if err := json.Unmarshal(qrec.Body.Bytes(), &queued); err != nil {
+			t.Fatal(err)
+		}
+		approvalIDs = append(approvalIDs, queued.Approval.ID)
+	}
+
+	do(http.MethodPost, "/api/approvals/"+approvalIDs[0]+"/decide",
+		`{"decision":"approve","decidedBy":"operator"}`, 200)
+	runBody, _ := json.Marshal(map[string]string{"approvalId": approvalIDs[0]})
+	do(http.MethodPost, "/api/tools/run", string(runBody), 200)
+
+	after := do(http.MethodGet, "/api/hunt/advice?taskId=task-hunt&limit=5", "", 200)
+	var refreshed HuntAdviceResponse
+	if err := json.Unmarshal(after.Body.Bytes(), &refreshed); err != nil {
+		t.Fatal(err)
+	}
+	present := map[string]bool{}
+	for _, candidate := range refreshed.Candidates {
+		present[candidate.ID] = true
+	}
+	for _, id := range ids[1:] {
+		if !present[id] {
+			t.Fatalf("queued-but-unrun candidate %s disappeared from advice: %+v", id, refreshed.Candidates)
+		}
+	}
+	if present[ids[0]] {
+		t.Fatalf("executed candidate %s should be consumed", ids[0])
 	}
 }
