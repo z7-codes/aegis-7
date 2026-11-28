@@ -1,0 +1,16 @@
+{
+  "id": "bench-easy-r2-2-EASY-SQLI-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T10:45:14.951120371Z",
+  "updatedAt": "2026-11-28T10:45:15.018914828Z",
+  "startedAt": "2026-11-28T10:45:14.951120371Z",
+  "scopeHash": "5266043101f21a47af282a57993888b1eafd5558f1185a6c5454258ae0c3939d",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

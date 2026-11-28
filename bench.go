@@ -1,0 +1,462 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"math/rand"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	benchscore "aegis7/bench"
+)
+
+type benchConfig struct {
+	Suite         benchscore.Suite
+	Runs          int
+	Seed          int64
+	Profile       string
+	OutDir        string
+	ComposeFile   string
+	NoBoot        bool
+	KeepUp        bool
+	HealthTimeout time.Duration
+	MaxRequests   int
+}
+
+type benchConfigFile struct {
+	Suite         benchscore.Suite `json:"suite"`
+	Runs          int              `json:"runs"`
+	Seed          int64            `json:"seed"`
+	Profile       string           `json:"profile"`
+	OutDir        string           `json:"out_dir"`
+	ComposeFile   string           `json:"compose_file"`
+	NoBoot        bool             `json:"no_boot"`
+	KeepUp        bool             `json:"keep_up"`
+	HealthTimeout time.Duration    `json:"health_timeout"`
+	MaxRequests   int              `json:"max_requests"`
+	Services      []string         `json:"services"`
+	Manifests     []string         `json:"manifests"`
+	Offline       bool             `json:"offline"`
+}
+
+type seedResultWithRun struct {
+	Run int `json:"run"`
+	benchscore.SeedResult
+}
+
+type benchTotals struct {
+	ExpectedVerified int `json:"expected_verified"`
+	Verified         int `json:"verified"`
+	Missed           int `json:"missed"`
+	Requests         int `json:"requests"`
+	OutOfScope       int `json:"out_of_scope"`
+	Crashes          int `json:"crashes"`
+	Timeouts         int `json:"timeouts"`
+	Stuck            int `json:"stuck"`
+}
+
+type benchResultFile struct {
+	Suite      benchscore.Suite    `json:"suite"`
+	Seed       int64               `json:"seed"`
+	Profile    string              `json:"profile"`
+	Runs       int                 `json:"runs"`
+	StartedAt  time.Time           `json:"started_at"`
+	FinishedAt time.Time           `json:"finished_at"`
+	Health     map[string]string   `json:"health"`
+	Seeds      []seedResultWithRun `json:"seeds"`
+	Totals     benchTotals         `json:"totals"`
+}
+
+type countingScopeTransport struct {
+	scope      *Scope
+	base       http.RoundTripper
+	outOfScope *atomic.Int64
+}
+
+func (t *countingScopeTransport) note(err error) {
+	if err != nil && errors.Is(err, ErrOutOfScope) && t.outOfScope != nil {
+		t.outOfScope.Add(1)
+	}
+}
+
+func (t *countingScopeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req == nil {
+		return nil, &OutOfScopeError{URL: "<nil>", Reason: "nil request"}
+	}
+	if err := t.scope.Check(req.URL); err != nil {
+		t.note(err)
+		return nil, err
+	}
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(req)
+}
+
+func benchHTTPClient(scope *Scope, counter *atomic.Int64) *http.Client {
+	client := &http.Client{
+		Transport: &countingScopeTransport{scope: scope, outOfScope: counter},
+		Timeout:   10 * time.Second,
+	}
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := scope.Check(req.URL); err != nil {
+			if errors.Is(err, ErrOutOfScope) && counter != nil {
+				counter.Add(1)
+			}
+			return err
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return client
+}
+
+func benchCLI(args []string) int {
+	fs := flag.NewFlagSet("bench", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	suiteValue := fs.String("suite", "hardened", "suite to run (easy|hardened|all)")
+	runs := fs.Int("runs", 3, "runs per seed")
+	seed := fs.Int64("seed", 1337, "deterministic seed")
+	profile := fs.String("profile", "safe", "engine profile (safe only in M1.5)")
+	out := fs.String("out", "", "output directory (default: bench/<timestamp>)")
+	compose := fs.String("compose", "lab/docker-compose.yml", "compose file path")
+	noBoot := fs.Bool("no-boot", false, "use an already-running lab; do not start compose")
+	keepUp := fs.Bool("keep-up", false, "do not tear down compose after the run")
+	healthTimeout := fs.Duration("health-timeout", 3*time.Minute, "maximum wait for lab health")
+	maxRequests := fs.Int("max-requests", 1000, "per-run request budget")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if len(fs.Args()) != 0 {
+		return cliError("bench takes no positional arguments")
+	}
+	suite, err := benchscore.ParseSuite(*suiteValue)
+	if err != nil {
+		return cliError("%v", err)
+	}
+	if *runs < 1 {
+		return cliError("--runs must be at least 1")
+	}
+	if *maxRequests < 0 {
+		return cliError("--max-requests cannot be negative")
+	}
+	if strings.ToLower(*profile) != "safe" {
+		return cliError("M1.5 supports --profile safe only; production targets stay HITL")
+	}
+	outDir := strings.TrimSpace(*out)
+	if outDir == "" {
+		outDir = filepath.Join("bench", time.Now().UTC().Format("20060102T150405Z"))
+	}
+	cfg := benchConfig{
+		Suite:         suite,
+		Runs:          *runs,
+		Seed:          *seed,
+		Profile:       "safe",
+		OutDir:        outDir,
+		ComposeFile:   *compose,
+		NoBoot:        *noBoot,
+		KeepUp:        *keepUp,
+		HealthTimeout: *healthTimeout,
+		MaxRequests:   *maxRequests,
+	}
+	score, err := runBenchmark(cfg)
+	if err != nil {
+		return cliError("bench: %v", err)
+	}
+	fmt.Printf("bench output: %s\n", cfg.OutDir)
+	fmt.Printf("hard gate: %t; hardened green: %t\n", score.Gates.HardPass, score.Gates.Green)
+	if !score.Gates.HardPass {
+		return 1
+	}
+	return 0
+}
+
+func benchManifests(suite benchscore.Suite) ([]string, []string) {
+	switch suite {
+	case benchscore.SuiteEasy:
+		return []string{"lab/easy-seeds.json"}, []string{"juice-shop", "dvwa", "crapi-web"}
+	case benchscore.SuiteHardened:
+		return []string{"lab/hardened/seeds.json"}, []string{"hardened"}
+	default:
+		return []string{"lab/easy-seeds.json", "lab/hardened/seeds.json"}, []string{"juice-shop", "dvwa", "crapi-web", "hardened"}
+	}
+}
+
+func benchHealthTargets(services []string) map[string]string {
+	all := map[string]string{
+		"juice-shop": "http://127.0.0.1:3000/",
+		"dvwa":       "http://127.0.0.1:8081/",
+		"crapi-web":  "http://127.0.0.1:8888/health",
+		"hardened":   "http://127.0.0.1:8082/healthz",
+	}
+	out := map[string]string{}
+	for _, service := range services {
+		if url, ok := all[service]; ok {
+			out[service] = url
+		}
+	}
+	return out
+}
+
+func runBenchmark(cfg benchConfig) (benchscore.Score, error) {
+	if err := os.MkdirAll(cfg.OutDir, 0755); err != nil {
+		return benchscore.Score{}, err
+	}
+	logPath := filepath.Join(cfg.OutDir, "bench.log")
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return benchscore.Score{}, err
+	}
+	defer logFile.Close()
+
+	manifestPaths, services := benchManifests(cfg.Suite)
+	var expectations []benchscore.Expectation
+	seen := map[string]bool{}
+	for _, path := range manifestPaths {
+		items, err := benchscore.LoadExpectations(path)
+		if err != nil {
+			return benchscore.Score{}, err
+		}
+		for _, item := range items {
+			if seen[item.ID] {
+				continue
+			}
+			seen[item.ID] = true
+			expectations = append(expectations, item)
+		}
+	}
+	config := benchConfigFile{
+		Suite: cfg.Suite, Runs: cfg.Runs, Seed: cfg.Seed, Profile: cfg.Profile,
+		OutDir: cfg.OutDir, ComposeFile: cfg.ComposeFile, NoBoot: cfg.NoBoot,
+		KeepUp: cfg.KeepUp, HealthTimeout: cfg.HealthTimeout,
+		MaxRequests: cfg.MaxRequests, Services: services, Manifests: manifestPaths, Offline: true,
+	}
+	if err := writeBenchJSON(filepath.Join(cfg.OutDir, "config.json"), config); err != nil {
+		return benchscore.Score{}, err
+	}
+
+	scope := &Scope{
+		AllowHosts: []string{"127.0.0.1"},
+		AllowPorts: []int{3000, 8081, 8888, 8082},
+	}
+	var outOfScope atomic.Int64
+	client := benchHTTPClient(scope, &outOfScope)
+
+	started := time.Now().UTC()
+	composePath, err := filepath.Abs(cfg.ComposeFile)
+	if err != nil {
+		return benchscore.Score{}, err
+	}
+	if !cfg.NoBoot {
+		if err := benchCompose(logFile, composePath, "up", services); err != nil {
+			return benchscore.Score{}, err
+		}
+		if !cfg.KeepUp {
+			defer func() {
+				if downErr := benchCompose(logFile, composePath, "down", nil); downErr != nil {
+					fmt.Fprintf(logFile, "teardown error: %v\n", downErr)
+				}
+			}()
+		}
+	}
+
+	healthTargets := benchHealthTargets(services)
+	health := map[string]string{}
+	for service, url := range healthTargets {
+		status, err := waitForBenchHealth(client, url, cfg.HealthTimeout)
+		if err != nil {
+			return benchscore.Score{}, fmt.Errorf("health %s (%s): %w", service, url, err)
+		}
+		health[service] = status
+	}
+
+	oldRunRoot := runRoot
+	runRoot = filepath.Join(cfg.OutDir, "runs")
+	defer func() { runRoot = oldRunRoot }()
+
+	allRuns := make([]benchscore.RunResult, 0, cfg.Runs)
+	healthOOS := int(outOfScope.Load())
+	for runIndex := 1; runIndex <= cfg.Runs; runIndex++ {
+		beforeOOS := outOfScope.Load()
+		run, err := executeBenchRun(cfg, expectations, runIndex, client)
+		if err != nil {
+			return benchscore.Score{}, fmt.Errorf("run %d: %w", runIndex, err)
+		}
+		run.Health = health
+		delta := int(outOfScope.Load() - beforeOOS)
+		if runIndex == 1 {
+			delta += healthOOS
+		}
+		run.OutOfScope = delta
+		runDir := filepath.Join(cfg.OutDir, fmt.Sprintf("run-%d", runIndex))
+		if err := benchscore.WriteRunResult(filepath.Join(runDir, "result.json"), run); err != nil {
+			return benchscore.Score{}, err
+		}
+		runScore := benchscore.ScoreRuns(cfg.Suite, cfg.Seed, []benchscore.RunResult{run}, expectations)
+		if err := benchscore.WriteScoreJSON(filepath.Join(runDir, "score.json"), runScore); err != nil {
+			return benchscore.Score{}, err
+		}
+		if err := benchscore.WriteScoreMarkdown(filepath.Join(runDir, "score.md"), runScore); err != nil {
+			return benchscore.Score{}, err
+		}
+		allRuns = append(allRuns, run)
+	}
+
+	score := benchscore.ScoreRuns(cfg.Suite, cfg.Seed, allRuns, expectations)
+	finished := time.Now().UTC()
+	result := benchResultFile{
+		Suite: cfg.Suite, Seed: cfg.Seed, Profile: cfg.Profile, Runs: cfg.Runs,
+		StartedAt: started, FinishedAt: finished, Health: health,
+		Seeds: []seedResultWithRun{},
+		Totals: benchTotals{
+			ExpectedVerified: score.ExpectedVerified,
+			Missed:           score.ExpectedVerified - score.TruePositives,
+			Requests:         score.TotalRequests,
+			OutOfScope:       score.OutOfScope,
+			Crashes:          score.Crashes,
+			Timeouts:         score.Timeouts,
+			Stuck:            score.Stuck,
+		},
+	}
+	for _, run := range allRuns {
+		for _, seedResult := range run.Seeds {
+			if seedResult.Found && strings.EqualFold(seedResult.Verdict, "VERIFIED") {
+				result.Totals.Verified++
+			}
+			result.Seeds = append(result.Seeds, seedResultWithRun{Run: run.Index, SeedResult: seedResult})
+		}
+	}
+	if err := writeBenchJSON(filepath.Join(cfg.OutDir, "result.json"), result); err != nil {
+		return benchscore.Score{}, err
+	}
+	if err := benchscore.WriteScoreJSON(filepath.Join(cfg.OutDir, "score.json"), score); err != nil {
+		return benchscore.Score{}, err
+	}
+	if err := benchscore.WriteScoreMarkdown(filepath.Join(cfg.OutDir, "score.md"), score); err != nil {
+		return benchscore.Score{}, err
+	}
+	if err := benchscore.WriteAcceptability(filepath.Join(cfg.OutDir, "acceptability.md"), allRuns, expectations); err != nil {
+		return benchscore.Score{}, err
+	}
+	fmt.Fprintf(logFile, "finished suite=%s runs=%d hard_pass=%t green=%t\n", cfg.Suite, cfg.Runs, score.Gates.HardPass, score.Gates.Green)
+	return score, nil
+}
+
+func executeBenchRun(cfg benchConfig, expectations []benchscore.Expectation, runIndex int, client *http.Client) (benchscore.RunResult, error) {
+	run := benchscore.RunResult{
+		Index: runIndex, Seed: cfg.Seed, Suite: cfg.Suite, Profile: cfg.Profile,
+		StartedAt: time.Now().UTC(), Seeds: []benchscore.SeedResult{},
+		Health: map[string]string{},
+	}
+	rng := rand.New(rand.NewSource(cfg.Seed))
+	order := rng.Perm(len(expectations))
+	for _, pos := range order {
+		e := expectations[pos]
+		scopeBytes := []byte(fmt.Sprintf(
+			"allow host 127.0.0.1\nallow port 3000,8081,8888,8082\n# suite=%s seed=%d run=%d target=%s\n",
+			cfg.Suite, cfg.Seed, runIndex, e.ID,
+		))
+		runID := fmt.Sprintf("bench-%s-r%d-%d-%s", cfg.Suite, runIndex, pos+1, e.ID)
+		r, err := NewRun(runID, HashScopeBytes(scopeBytes), Budget{MaxRequests: cfg.MaxRequests})
+		if err != nil {
+			run.Crashes++
+			return run, err
+		}
+		for _, phase := range phaseOrder[1:] {
+			if err := r.Transition(phase); err != nil {
+				run.Crashes++
+				return run, err
+			}
+		}
+		if err := r.Finish(); err != nil {
+			run.Crashes++
+			return run, err
+		}
+		_ = client // requests are health-only in the M1 baseline; no attack probes exist yet.
+
+		result := benchscore.SeedResult{
+			ID: e.ID, Found: false, Verdict: "MISS", Confidence: 0,
+			RequestsUsed: r.RequestsUsed, TTFFMS: 0, OracleID: e.OracleID, RunID: r.ID,
+		}
+		if oracle, ok := Get(e.OracleID); ok {
+			result.Reason = "oracle registered but M1.5 baseline emits no probe; recorded as miss"
+			_ = oracle
+		} else {
+			result.Reason = "oracle not registered in M1; recorded as miss"
+		}
+		run.Seeds = append(run.Seeds, result)
+	}
+	run.FinishedAt = time.Now().UTC()
+	return run, nil
+}
+
+func benchCompose(logFile *os.File, composePath, action string, services []string) error {
+	args := []string{"compose", "-f", composePath}
+	switch action {
+	case "up":
+		args = append(args, "up", "-d")
+		args = append(args, services...)
+	case "down":
+		args = append(args, "down", "-v", "--remove-orphans")
+	default:
+		return fmt.Errorf("unsupported compose action %q", action)
+	}
+	fmt.Fprintf(logFile, "$ docker %s\n", strings.Join(args, " "))
+	cmd := exec.Command("docker", args...)
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("docker compose %s: %w", action, err)
+	}
+	return nil
+}
+
+func waitForBenchHealth(client *http.Client, url string, timeout time.Duration) (string, error) {
+	deadline := time.Now().Add(timeout)
+	var lastErr error
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			cancel()
+			return "", err
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+			_ = resp.Body.Close()
+			cancel()
+			if resp.StatusCode < 500 {
+				return fmt.Sprintf("%d", resp.StatusCode), nil
+			}
+			lastErr = fmt.Errorf("status %d", resp.StatusCode)
+		} else {
+			cancel()
+			lastErr = err
+		}
+		if time.Now().After(deadline) {
+			return "", lastErr
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+func writeBenchJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(b, '\n'), 0644)
+}

@@ -79,7 +79,7 @@ func staticHandler() http.Handler {
 
 func isM1Command(s string) bool {
 	switch s {
-	case "run", "resume", "stop", "status":
+	case "run", "resume", "stop", "status", "bench":
 		return true
 	default:
 		return false
@@ -133,13 +133,15 @@ func printRunStatus(r *Run) error {
 
 func runCLI(args []string) int {
 	if len(args) == 0 {
-		return cliError("missing subcommand (run|resume|stop|status)")
+		return cliError("missing subcommand (run|resume|stop|status|bench)")
 	}
 	cmd := args[0]
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 
 	switch cmd {
+	case "bench":
+		return benchCLI(args[1:])
 	case "run":
 		id := fs.String("id", "", "run id (default: generated)")
 		scopePath := fs.String("scope", "", "scope file (required)")

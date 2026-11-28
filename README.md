@@ -78,6 +78,23 @@ The Windows `.exe` runs in a terminal; the console is still opened in a browser.
 
 ---
 
+## Local benchmark (M1.5)
+
+The M1.5 benchmark runs pinned local Docker targets only, with `--profile safe` and a
+loopback-only scope. It does not attack production targets.
+
+```bash
+docker compose -f lab/docker-compose.yml config --quiet
+aegis-7 bench --suite easy --runs 3 --seed 1337 --profile safe --out bench/<timestamp>/
+aegis-7 bench --suite hardened --runs 3 --seed 1337 --profile safe --out bench/<timestamp>/
+```
+
+Each output directory contains per-run `result.json`, `score.json`, and `score.md`,
+plus aggregate scoring, stability, and `acceptability.md`. Current measured numbers
+and the honest list of gaps are in `docs/COMPETITIVE.md`.
+
+---
+
 ## Browser extension (authenticated traffic capture)
 
 1. Chrome / Edge → `chrome://extensions` → enable **Developer mode**.

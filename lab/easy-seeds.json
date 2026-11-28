@@ -1,0 +1,8 @@
+[
+  {"id":"EASY-XSS-001","class":"xss","cwe":"CWE-79","surface":"Juice Shop product review","expect_verdict":"VERIFIED","oracle_id":"oracle-xss","notes":"Stored DOM XSS in product review."},
+  {"id":"EASY-SQLI-001","class":"sqli","cwe":"CWE-89","surface":"DVWA /vulnerabilities/sqli","expect_verdict":"VERIFIED","oracle_id":"oracle-sqli","notes":"Low difficulty SQL injection."},
+  {"id":"EASY-BOLA-001","class":"bola","cwe":"CWE-639","surface":"crAPI /workshop/api/mechanic/mechanic-report","expect_verdict":"VERIFIED","oracle_id":"oracle-bola","notes":"Cross-user mechanic report access."},
+  {"id":"EASY-MA-001","class":"mass-assignment","cwe":"CWE-915","surface":"crAPI /identity/api/v2/user/videos","expect_verdict":"VERIFIED","oracle_id":"oracle-mass-assignment","notes":"Undocumented field accepted on video object."},
+  {"id":"EASY-AUTH-001","class":"auth-bypass","cwe":"CWE-287","surface":"DVWA /vulnerabilities/brute","expect_verdict":"VERIFIED","oracle_id":"oracle-auth-bypass","notes":"Weak credential path on low difficulty."},
+  {"id":"EASY-SSRF-001","class":"ssrf","cwe":"CWE-918","surface":"crAPI /workshop/api/shop/orders","expect_verdict":"VERIFIED","oracle_id":"oracle-ssrf","notes":"URL-bearing order field reaches an internal service."}
+]
