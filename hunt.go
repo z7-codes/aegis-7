@@ -134,6 +134,7 @@ type HuntAdviceResponse struct {
 	SkippedUnsafe      int                `json:"skippedUnsafe"`
 	SkippedMissingTool int                `json:"skippedMissingTool"`
 	SkippedNoRationale int                `json:"skippedNoRationale"`
+	SkippedSurfaceCap  int                `json:"skippedSurfaceCap,omitempty"`
 	Note               string             `json:"note"`
 }
 
@@ -884,6 +885,7 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 	patternMatches := map[string]*HuntPatternMatch{}
 	candidates := []HuntAdvice{}
 	seenCandidates := map[string]bool{}
+	surfaceCounts := map[string]int{}
 
 	surfaces := []*huntSurface{}
 	for _, surface := range idx.byKey {
@@ -901,6 +903,7 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 		if task == nil {
 			continue
 		}
+		surfaceKey := surface.TaskID + "|" + surface.Kind + "|" + strings.ToLower(surface.Value)
 		hintBonus, hints := huntSurfaceHints(surface)
 		hypothesis, hasHypothesis := huntMatchHypothesis(surface, authzByKey)
 		authzBonus := 0
@@ -952,6 +955,11 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 					resp.SkippedNoRationale++
 					continue
 				}
+				if surfaceCounts[surfaceKey] >= 2 {
+					resp.SkippedSurfaceCap++
+					continue
+				}
+				surfaceCounts[surfaceKey]++
 				seenCandidates[signature] = true
 				evidence := []huntEvidence{}
 				for _, e := range surface.Evidence {

@@ -540,3 +540,19 @@ func TestHuntAdviceSupportsHostOnlySurfaces(t *testing.T) {
 		t.Fatalf("host-only surface had no scheme-aware fallback: %+v", resp.Candidates)
 	}
 }
+
+func TestHuntAdviceCapsCandidatesPerSurface(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	task.Target = "https://lab.example.test/api/v1/graphql"
+
+	resp, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Candidates) > 2 {
+		t.Fatalf("one surface produced %d candidates: %+v", len(resp.Candidates), resp.Candidates)
+	}
+	if resp.SkippedSurfaceCap < 1 {
+		t.Fatalf("surface cap was not counted: %+v", resp)
+	}
+}
