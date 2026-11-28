@@ -1,0 +1,6 @@
+run:
+  timeout: 3m
+linters:
+  enable: [errcheck, govet, ineffassign, staticcheck, unused, gosimple, bodyclose, errorlint, nilerr]
+issues:
+  exclude-use-default: false

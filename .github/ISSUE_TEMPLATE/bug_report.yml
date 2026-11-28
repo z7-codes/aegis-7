@@ -1,0 +1,33 @@
+name: Bug report
+description: Something in the console misbehaves
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Redact hosts and credentials before pasting. `GET /api/state` minus traffic is usually enough.
+  - type: input
+    id: version
+    attributes: { label: Version or commit }
+    validations: { required: true }
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Surface
+      options: [UI, REST API, tool run, hunt advice, triage, extension, install/build, other]
+    validations: { required: true }
+  - type: textarea
+    id: expected
+    attributes: { label: Expected }
+    validations: { required: true }
+  - type: textarea
+    id: actual
+    attributes: { label: "Actual, including the exact argv and error" }
+    validations: { required: true }
+  - type: textarea
+    id: repro
+    attributes: { label: Steps to reproduce }
+    validations: { required: true }
+  - type: input
+    id: env
+    attributes: { label: "OS, Go version, `-addr`" }
