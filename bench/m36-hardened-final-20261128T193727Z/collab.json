@@ -1,0 +1,10 @@
+{
+  "subdomain": "ab86d68c7cd41cd3.aegis-collab.lab",
+  "domain": "aegis-collab.lab",
+  "http_url": "http://127.0.0.1:8083",
+  "callback_url": "http://host.docker.internal:8083",
+  "http_port": 8083,
+  "log_path": "/tmp/opencode/aegis7-gapbench/gap3b/collab.jsonl",
+  "dns_config": "/tmp/opencode/aegis7-gapbench/gap3b/dnsmasq.conf",
+  "started_at": "2026-11-28T19:36:49.393Z"
+}
