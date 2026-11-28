@@ -21,13 +21,14 @@ var defaultPlaybooksJSON []byte
 // HuntPatternCheck is a narrow, human-reviewed test idea. It never executes by
 // itself: the operator must queue it through the regular approval gate.
 type HuntPatternCheck struct {
-	ID        string            `json:"id"`
-	Tool      string            `json:"tool"`
-	Params    map[string]string `json:"params"`
-	Rationale string            `json:"rationale"`
-	Expected  string            `json:"expected"`
-	Requires  string            `json:"requires,omitempty"`
-	Score     int               `json:"score,omitempty"`
+	ID              string            `json:"id"`
+	Tool            string            `json:"tool"`
+	Params          map[string]string `json:"params"`
+	Rationale       string            `json:"rationale"`
+	Expected        string            `json:"expected"`
+	Requires        string            `json:"requires,omitempty"`
+	Score           int               `json:"score,omitempty"`
+	AllowHostHeader bool              `json:"allowHostHeader,omitempty"`
 }
 
 type HuntPattern struct {
@@ -820,6 +821,9 @@ func renderHuntParams(check HuntPatternCheck, surface *huntSurface) (map[string]
 			return nil, false
 		}
 		params[key] = rendered
+	}
+	if check.AllowHostHeader {
+		params["allowHostHeader"] = "true"
 	}
 	return params, len(params) > 0
 }

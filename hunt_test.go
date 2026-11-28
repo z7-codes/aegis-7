@@ -578,3 +578,57 @@ func TestHuntAdviceExplainsMissingUsername(t *testing.T) {
 		t.Fatalf("zero-candidate note must explain the username gap: %q", resp.Note)
 	}
 }
+
+func TestHuntHostHeaderRequiresExplicitAllowFlag(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	path := filepath.Join(t.TempDir(), "state.json")
+	store, err := NewStore(path, Brand{Name: "AEGIS-7"}, st.Tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(st *State) error {
+		st.Engagement = Engagement{Username: "z7", MaxRPS: 5, HardMode: true, MinRationale: 20}
+		st.Tasks = []*Task{task}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv := newServer(store, http.NotFoundHandler(), nil)
+
+	propose := func(allowHost bool) *httptest.ResponseRecorder {
+		t.Helper()
+		params := map[string]string{
+			"url":    "https://lab.example.test/api/v1",
+			"header": "Host: lab.example.test",
+		}
+		if allowHost {
+			params["allowHostHeader"] = "true"
+		}
+		body, _ := json.Marshal(map[string]any{
+			"taskId": task.ID, "tool": "http-get-identified-custom",
+			"params": params, "rationale": "Read-only host-header comparison on an explicitly in-scope endpoint.",
+		})
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/tools/propose", strings.NewReader(string(body))))
+		return rec
+	}
+
+	rejected := propose(false)
+	if rejected.Code != 400 || !strings.Contains(strings.ToLower(rejected.Body.String()), "not allowed") {
+		t.Fatalf("Host header should be rejected by default: %d %s", rejected.Code, rejected.Body.String())
+	}
+
+	allowed := propose(true)
+	if allowed.Code != 201 {
+		t.Fatalf("explicit allowHostHeader should permit the proposal: %d %s", allowed.Code, allowed.Body.String())
+	}
+	var out struct {
+		Approval Approval `json:"approval"`
+	}
+	if err := json.Unmarshal(allowed.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.Approval.Action, "Host: lab.example.test") {
+		t.Fatalf("approval card must show the Host header: %q", out.Approval.Action)
+	}
+}
