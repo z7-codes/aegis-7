@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func huntTestState(t *testing.T, host string, exclusions []string) (*State, *Task) {
@@ -375,5 +376,54 @@ func TestHuntAdvicePreservesQueryStrings(t *testing.T) {
 	}
 	if ids["1"] == ids["2"] {
 		t.Fatalf("query variants must have distinct signatures: %+v", ids)
+	}
+}
+
+func TestHuntAdviceResuggestsRejectedAndExpiredCalls(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	st.Traffic = append(st.Traffic, &TrafficEntry{
+		ID: "traf-1", URL: "https://lab.example.test/api/v1", Method: "GET", Status: 200,
+		Host: "lab.example.test", TaskID: task.ID,
+		ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+		ResponseBody:    `{"id":1}`, At: now(),
+	})
+	first, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Recommendation == nil {
+		t.Fatal("expected a recommendation")
+	}
+	chosen := first.Recommendation
+
+	contains := func(resp HuntAdviceResponse) bool {
+		for _, candidate := range resp.Candidates {
+			if candidate.ID == chosen.ID {
+				return true
+			}
+		}
+		return false
+	}
+
+	task.ToolCalls = append(task.ToolCalls, ToolCall{
+		ID: "call-rejected", Tool: chosen.Tool, Params: chosen.Params,
+		Status: "rejected", At: now(),
+	})
+	afterReject, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(afterReject) {
+		t.Fatalf("rejected call still poisoned dedupe: %+v", afterReject)
+	}
+
+	task.ToolCalls[0].Status = "done"
+	task.ToolCalls[0].At = time.Now().UTC().Add(-25 * time.Hour).Format(time.RFC3339)
+	afterExpiry, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !contains(afterExpiry) {
+		t.Fatalf("call outside dedupe TTL was not re-suggested: %+v", afterExpiry)
 	}
 }

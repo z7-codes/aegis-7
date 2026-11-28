@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 //go:embed playbooks/attack-patterns.json
@@ -803,13 +804,29 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 		return resp, nil
 	}
 
-	tested := map[string]bool{}
+	testedAt := map[string]time.Time{}
+	ttlHours := st.Engagement.DedupeTTLHours
+	if ttlHours <= 0 {
+		ttlHours = 24
+	}
+	cutoff := time.Now().UTC().Add(-time.Duration(ttlHours) * time.Hour)
 	for _, task := range st.Tasks {
 		if taskID != "" && task.ID != taskID {
 			continue
 		}
 		for _, call := range task.ToolCalls {
-			tested[huntSignature(task.ID, call.Tool, call.Params)] = true
+			status := strings.ToLower(strings.TrimSpace(call.Status))
+			if status == "rejected" || status == "failed" {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339, strings.TrimSpace(call.At))
+			if err != nil || at.Before(cutoff) {
+				continue
+			}
+			signature := huntSignature(task.ID, call.Tool, call.Params)
+			if prior, ok := testedAt[signature]; !ok || at.After(prior) {
+				testedAt[signature] = at
+			}
 		}
 	}
 
@@ -863,7 +880,7 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 					continue
 				}
 				signature := huntSignature(task.ID, def.Name, params)
-				if tested[signature] || seenCandidates[signature] {
+				if _, alreadyTested := testedAt[signature]; alreadyTested || seenCandidates[signature] {
 					resp.SkippedDuplicate++
 					continue
 				}

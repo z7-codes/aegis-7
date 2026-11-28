@@ -31,15 +31,16 @@ type Meta struct {
 // Engagement holds the rules of engagement for the active program. The
 // console refuses to build identified HTTP commands until Username is set.
 type Engagement struct {
-	Program      string            `json:"program"`
-	Username     string            `json:"username"`
-	MaxRPS       int               `json:"maxRps"`
-	Headers      map[string]string `json:"headers,omitempty"`
-	Scope        []string          `json:"scope,omitempty"`
-	Exclusions   []string          `json:"exclusions,omitempty"`
-	Notes        string            `json:"notes,omitempty"`
-	HardMode     bool              `json:"hardMode,omitempty"`
-	MinRationale int               `json:"minRationale,omitempty"`
+	Program        string            `json:"program"`
+	Username       string            `json:"username"`
+	MaxRPS         int               `json:"maxRps"`
+	Headers        map[string]string `json:"headers,omitempty"`
+	Scope          []string          `json:"scope,omitempty"`
+	Exclusions     []string          `json:"exclusions,omitempty"`
+	Notes          string            `json:"notes,omitempty"`
+	HardMode       bool              `json:"hardMode,omitempty"`
+	MinRationale   int               `json:"minRationale,omitempty"`
+	DedupeTTLHours int               `json:"dedupeTtlHours,omitempty"`
 }
 
 type Session struct {
