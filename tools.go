@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -201,13 +202,20 @@ func hostInScope(host string, scope, exclusions []string) bool {
 	return false
 }
 
-// checkSafety enforces scope lock, program exclusions and the forbidden class list.
-func checkSafety(argv []string, params map[string]string, scope, exclusions []string) error {
+func checkForbiddenArgs(argv []string) error {
 	joined := strings.ToLower(strings.Join(argv, " "))
 	for _, pattern := range forbiddenArgPatterns {
 		if strings.Contains(joined, pattern) {
 			return fmt.Errorf("blocked by safety policy: %q", pattern)
 		}
+	}
+	return nil
+}
+
+// checkSafety enforces scope lock, program exclusions and the forbidden class list.
+func checkSafety(argv []string, params map[string]string, scope, exclusions []string) error {
+	if err := checkForbiddenArgs(argv); err != nil {
+		return err
 	}
 	for _, key := range []string{"domain", "host", "url", "target"} {
 		if raw, ok := params[key]; ok {
@@ -237,6 +245,79 @@ func checkSafety(argv []string, params map[string]string, scope, exclusions []st
 		return errors.New("no scope defined on task; refusing tool proposal")
 	}
 	return nil
+}
+
+// localTargetKinds describe tasks whose target is a file, device, source tree
+// or model identifier rather than an HTTP host. They still require an explicit
+// task scope, but host/CIDR allow-lists do not apply to them.
+var localTargetKinds = map[string]bool{
+	"android": true, "ios": true, "device": true,
+	"source": true, "model": true, "other": true,
+}
+
+func isLocalTargetKind(kind string) bool { return localTargetKinds[strings.ToLower(kind)] }
+
+var deviceParamRe = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+var identifierParamRe = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,200}$`)
+var modelParamRe = regexp.MustCompile(`^[A-Za-z0-9_.:/\- ]{1,256}$`)
+
+var forbiddenLocalPaths = []string{
+	"/etc/", "/proc/", "/sys/", "/dev/", "/root/", "/boot/",
+	".aws/", ".ssh/", ".kube/", "id_rsa", "credentials",
+}
+
+// checkLocalSafety applies the same forbidden-argument policy to non-network
+// targets and validates local paths, device identifiers and model names.
+func checkLocalSafety(argv []string, params map[string]string, scope []string) error {
+	if err := checkForbiddenArgs(argv); err != nil {
+		return err
+	}
+	if len(scope) == 0 {
+		return errors.New("no scope defined on task; refusing tool proposal")
+	}
+	for _, key := range []string{"path", "outdir"} {
+		raw, ok := params[key]
+		if !ok || strings.TrimSpace(raw) == "" {
+			continue
+		}
+		if strings.ContainsAny(raw, "\r\n\x00") {
+			return fmt.Errorf("unsafe %s parameter: control characters", key)
+		}
+		p, err := filepath.Abs(filepath.Clean(raw))
+		if err != nil {
+			return fmt.Errorf("invalid %s parameter: %w", key, err)
+		}
+		lower := strings.ToLower(p)
+		if lower == "/" {
+			return fmt.Errorf("unsafe %s parameter: filesystem root", key)
+		}
+		for _, bad := range forbiddenLocalPaths {
+			if strings.Contains(lower, bad) {
+				return fmt.Errorf("blocked by safety policy: %q", bad)
+			}
+		}
+	}
+	if raw, ok := params["device"]; ok && strings.TrimSpace(raw) != "" {
+		if !deviceParamRe.MatchString(raw) {
+			return errors.New("unsafe device parameter: use letters, digits, '.', '_', ':' or '-'")
+		}
+	}
+	for _, key := range []string{"package", "bundle"} {
+		if raw, ok := params[key]; ok && strings.TrimSpace(raw) != "" && !identifierParamRe.MatchString(raw) {
+			return fmt.Errorf("unsafe %s parameter: use reverse-DNS identifier characters", key)
+		}
+	}
+	if raw, ok := params["model"]; ok && strings.TrimSpace(raw) != "" && !modelParamRe.MatchString(raw) {
+		return errors.New("unsafe model parameter")
+	}
+	return nil
+}
+
+func safetyForTask(kind string, argv []string, params map[string]string, scope, exclusions []string) error {
+	if isLocalTargetKind(kind) {
+		return checkLocalSafety(argv, params, scope)
+	}
+	return checkSafety(argv, params, scope, exclusions)
 }
 
 type cappedWriter struct {

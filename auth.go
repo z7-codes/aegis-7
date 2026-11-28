@@ -237,6 +237,20 @@ func scrubState(st *State) {
 			t.Sessions[i].Summary = redactSecrets(t.Sessions[i].Summary)
 		}
 	}
+	for _, target := range st.Targets {
+		target.Input = redactSecrets(target.Input)
+		target.Value = redactSecrets(target.Value)
+		target.Notes = redactSecrets(target.Notes)
+		for i := range target.Scope {
+			target.Scope[i] = redactSecrets(target.Scope[i])
+		}
+		for i := range target.Playbook {
+			p := &target.Playbook[i]
+			p.Tool = redactSecrets(p.Tool)
+			p.Rationale = redactSecrets(p.Rationale)
+			p.Params = redactSecretsMap(p.Params)
+		}
+	}
 	for _, f := range st.Findings {
 		f.Title = redactSecrets(f.Title)
 		f.Asset = redactSecrets(f.Asset)

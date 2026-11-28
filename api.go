@@ -55,6 +55,12 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 	mux.HandleFunc("PUT /api/engagement", srv.putEngagement)
 	mux.HandleFunc("POST /api/engagement/preset/{name}", srv.applyPreset)
 
+	mux.HandleFunc("GET /api/targets", srv.listTargets)
+	mux.HandleFunc("POST /api/targets/classify", srv.classifyTargetEndpoint)
+	mux.HandleFunc("POST /api/targets", srv.ingestTarget)
+	mux.HandleFunc("POST /api/targets/batch", srv.ingestTargetsBatch)
+	mux.HandleFunc("POST /api/targets/{id}/plan", srv.queueTargetPlan)
+
 	mux.HandleFunc("GET /api/auth", srv.listAuth)
 	mux.HandleFunc("PUT /api/auth", srv.putAuth)
 	mux.HandleFunc("DELETE /api/auth/{key}", srv.deleteAuth)
@@ -286,6 +292,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Title     string   `json:"title"`
 		Target    string   `json:"target"`
+		Kind      string   `json:"kind"`
 		Scope     []string `json:"scope"`
 		ScopeText string   `json:"scopeText"`
 		AgentID   string   `json:"agentId"`
@@ -317,7 +324,7 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 
 	task := &Task{
-		ID: newID("task"), Title: in.Title, Target: in.Target, Scope: clean,
+		ID: newID("task"), Title: in.Title, Target: in.Target, Kind: in.Kind, Scope: clean,
 		AgentID: in.AgentID, Status: "planned", Phase: in.Phase,
 		CreatedAt: now(), UpdatedAt: now(),
 		Sessions:  []Session{{ID: newID("sess"), StartedAt: now(), Active: true, Summary: "Task created"}},
@@ -352,6 +359,7 @@ func (s *Server) patchTask(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Title     *string   `json:"title"`
 		Target    *string   `json:"target"`
+		Kind      *string   `json:"kind"`
 		Scope     *[]string `json:"scope"`
 		AgentID   *string   `json:"agentId"`
 		Status    *string   `json:"status"`
@@ -374,6 +382,9 @@ func (s *Server) patchTask(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.Target != nil {
 			t.Target = *in.Target
+		}
+		if in.Kind != nil {
+			t.Kind = *in.Kind
 		}
 		if in.Scope != nil {
 			t.Scope = *in.Scope
@@ -688,6 +699,94 @@ func (s *Server) addTool(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, t)
 }
 
+// queueProposal validates and records a proposal without executing it. It is
+// shared by the manual proposer and by universal target playbooks.
+func (s *Server) queueProposal(taskID, tool string, params map[string]string, rationale string) (ToolCall, Approval, error) {
+	var call ToolCall
+	var approval Approval
+	if params == nil {
+		params = map[string]string{}
+	}
+
+	var argv []string
+	var toolCopy ToolDef
+	err := s.store.Update(func(st *State) error {
+		task := findTask(st, taskID)
+		if task == nil {
+			return fmt.Errorf("task not found")
+		}
+		var def *ToolDef
+		for _, t := range st.Tools {
+			if t.Name == tool {
+				def = t
+				break
+			}
+		}
+		if def == nil {
+			return fmt.Errorf("tool not registered: %s", tool)
+		}
+		if !def.Enabled {
+			return fmt.Errorf("tool disabled: %s", tool)
+		}
+		toolCopy = *def
+		eng := st.Engagement
+		if eng.HardMode {
+			min := eng.MinRationale
+			if min <= 0 {
+				min = 20
+			}
+			if len(strings.TrimSpace(rationale)) < min {
+				return fmt.Errorf("hard mode requires a rationale of at least %d characters", min)
+			}
+		}
+		a, err := buildArgs(def, params, task, eng)
+		if err != nil {
+			return err
+		}
+		if err := safetyForTask(task.Kind, a, params, task.Scope, eng.Exclusions); err != nil {
+			return err
+		}
+		argv = a
+		return nil
+	})
+	if err != nil {
+		return call, approval, err
+	}
+
+	// Persist only the redacted/placeholder form. Vault placeholders are
+	// expanded into a throwaway argv at execution time in runTool.
+	argv = redactSecretsAll(argv)
+	safeParams := redactSecretsMap(params)
+	safeRationale := redactSecrets(rationale)
+	call = ToolCall{
+		ID: newID("call"), Tool: tool, Command: strings.Join(argv, " "), Args: argv,
+		Params: safeParams, Rationale: safeRationale, Risk: toolCopy.Risk,
+		Status: "proposed", At: now(),
+	}
+	approval = Approval{
+		ID: newID("apr"), TaskID: taskID,
+		Title:  "Execute " + tool,
+		Action: strings.Join(argv, " "),
+		Risk:   toolCopy.Risk, Rationale: safeRationale,
+		RequestedBy: "aegis-7", Status: "pending", RequestedAt: now(),
+	}
+	call.ApprovalID = approval.ID
+
+	err = s.store.Update(func(st *State) error {
+		task := findTask(st, taskID)
+		if task == nil {
+			return fmt.Errorf("task not found")
+		}
+		task.ToolCalls = append(task.ToolCalls, call)
+		task.Approvals = append(task.Approvals, &approval)
+		task.Status = "awaiting_approval"
+		task.UpdatedAt = now()
+		logLocked(st, "WARN", "tools", fmt.Sprintf("proposal awaiting approval: %s", call.Command))
+		return nil
+	})
+	return call, approval, err
+}
+
 func (s *Server) proposeTool(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		TaskID    string            `json:"taskId"`
@@ -699,89 +798,9 @@ func (s *Server) proposeTool(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, "invalid JSON")
 		return
 	}
-	if in.Params == nil {
-		in.Params = map[string]string{}
-	}
-
-	var argv []string
-	var toolCopy ToolDef
-	err := s.store.Update(func(st *State) error {
-		task := findTask(st, in.TaskID)
-		if task == nil {
-			return fmt.Errorf("task not found")
-		}
-		var def *ToolDef
-		for _, t := range st.Tools {
-			if t.Name == in.Tool {
-				def = t
-				break
-			}
-		}
-		if def == nil {
-			return fmt.Errorf("tool not registered: %s", in.Tool)
-		}
-		if !def.Enabled {
-			return fmt.Errorf("tool disabled: %s", in.Tool)
-		}
-		toolCopy = *def
-		eng := st.Engagement
-		if eng.HardMode {
-			min := eng.MinRationale
-			if min <= 0 {
-				min = 20
-			}
-			if len(strings.TrimSpace(in.Rationale)) < min {
-				return fmt.Errorf("hard mode requires a rationale of at least %d characters", min)
-			}
-		}
-		a, err := buildArgs(def, in.Params, task, eng)
-		if err != nil {
-			return err
-		}
-		if err := checkSafety(a, in.Params, task.Scope, eng.Exclusions); err != nil {
-			return err
-		}
-		argv = a
-		return nil
-	})
+	call, approval, err := s.queueProposal(in.TaskID, in.Tool, in.Params, in.Rationale)
 	if err != nil {
 		apiError(w, 400, err.Error())
-		return
-	}
-
-	// Persist only the redacted/placeholder form. Vault placeholders are
-	// expanded into a throwaway argv at execution time in runTool.
-	argv = redactSecretsAll(argv)
-	safeParams := redactSecretsMap(in.Params)
-	safeRationale := redactSecrets(in.Rationale)
-	call := ToolCall{
-		ID: newID("call"), Tool: in.Tool, Command: strings.Join(argv, " "), Args: argv,
-		Params: safeParams, Rationale: safeRationale, Risk: toolCopy.Risk,
-		Status: "proposed", At: now(),
-	}
-	approval := &Approval{
-		ID: newID("apr"), TaskID: in.TaskID,
-		Title:  "Execute " + in.Tool,
-		Action: strings.Join(argv, " "),
-		Risk:   toolCopy.Risk, Rationale: safeRationale,
-		RequestedBy: "aegis-7", Status: "pending", RequestedAt: now(),
-	}
-	call.ApprovalID = approval.ID
-
-	err = s.store.Update(func(st *State) error {
-		task := findTask(st, in.TaskID)
-		if task == nil {
-			return fmt.Errorf("task not found")
-		}
-		task.ToolCalls = append(task.ToolCalls, call)
-		task.Approvals = append(task.Approvals, approval)
-		task.Status = "awaiting_approval"
-		task.UpdatedAt = now()
-		logLocked(st, "WARN", "tools", fmt.Sprintf("proposal awaiting approval: %s", call.Command))
-		return nil
-	})
-	if err != nil {
-		apiError(w, 500, err.Error())
 		return
 	}
 	writeJSON(w, 201, map[string]any{"toolCall": call, "approval": approval})
@@ -854,7 +873,7 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return fmt.Errorf("proposal no longer valid: %w", err)
 		}
-		if err := checkSafety(fresh, params, t.Scope, eng.Exclusions); err != nil {
+		if err := safetyForTask(t.Kind, fresh, params, t.Scope, eng.Exclusions); err != nil {
 			return fmt.Errorf("safety re-check failed: %w", err)
 		}
 		argv, err = expandAuth(fresh, s.vault)

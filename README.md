@@ -188,6 +188,49 @@ autonomous scanner. It is useful for seeing whether a SPA actually boots and whi
 it mounts, but it cannot invent an API when the origin returns its error document for every
 script request. That was the case for the bpost e-tracker production asset.
 
+### Universal target ingestion
+
+AEGIS-7 now accepts more than web URLs. Any target class is classified locally first,
+then stored as a scoped task with a conservative, **unexecuted** playbook:
+
+```bash
+curl -s -X POST http://127.0.0.1:8787/api/targets/classify \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"*.example.com"}'
+
+curl -s -X POST http://127.0.0.1:8787/api/targets \
+  -H 'Content-Type: application/json' \
+  -d '{"input":"ai:https://model.example.test/v1/chat/completions","queue":false}'
+```
+
+Supported forms and explicit prefixes:
+
+| Input | Kind | Examples |
+| --- | --- | --- |
+| HTTP(S) URL | `url` / `ai` | `https://app.example.test/`, `ai:https://host/v1/chat/completions` |
+| Host or wildcard | `domain` / `wildcard` | `api.example.test`, `*.example.test` |
+| IP or CIDR | `ip` / `cidr` | `10.0.0.1`, `10.0.0.0/8` |
+| Android artifact | `android` | `./app.apk`, `apk:./app.apk` |
+| iOS artifact | `ios` | `./app.ipa`, `ipa:./app.ipa` |
+| Device | `device` | `adb:SERIAL`, `ios-device:UDID`, `device:usb` |
+| Source tree | `source` | `/home/z7/repo`, `./src/main.go` |
+| Model identifier | `model` | `model:openai/gpt-4o` |
+| Anything else | `other` | `other:lab-router-console` |
+
+Ingestion creates a task with `kind`, normalized `scope`, and suggested tool steps.
+Network targets are checked against the active engagement scope; local targets use
+path/device allow rules instead. The **Targets** view provides classify, ingest and
+queue controls. Queueing only creates approval cards — every command still needs a human
+decision. `POST /api/targets/batch` ingests multiple inputs in one call, and
+`POST /api/targets/{id}/plan` queues a stored target's playbook.
+
+Suggested tool families include `subfinder`, `dnsx`, `curl-crtsh`, `httpx`, `nmap-lab`,
+`browser-dom`, `file-inspect`, `archive-list`, `binary-strings`, `apk-decompile`,
+`adb-devices`, `adb-properties`, `adb-packages`, `ios-device-info`, `git-status-path`,
+`trufflehog`, `semgrep`, `http-get-bearer` and `http-post-json-bearer`. AEGIS-7 refuses to
+invent scope: missing binaries are simply marked `MISSING` in the Tools Registry, and
+dynamic mobile/model steps need their own explicit authorization.
+
 ### Authenticated testing and the credential vault
 
 Credentials are **not** stored in `state.json`. They live in a sibling file with mode

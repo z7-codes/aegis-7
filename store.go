@@ -95,6 +95,7 @@ type Task struct {
 	ID        string      `json:"id"`
 	Title     string      `json:"title"`
 	Target    string      `json:"target"`
+	Kind      string      `json:"kind,omitempty"` // url | domain | wildcard | ip | cidr | android | ios | device | source | ai | model | other
 	Scope     []string    `json:"scope"`
 	AgentID   string      `json:"agentId,omitempty"`
 	Status    string      `json:"status"`
@@ -210,9 +211,24 @@ type Fingerprint struct {
 	CreatedAt string `json:"createdAt"`
 }
 
+// Target is a normalized, operator-ingested asset of any supported class.
+// It records the suggested playbook but never grants execution by itself.
+type Target struct {
+	ID        string       `json:"id"`
+	Input     string       `json:"input"`
+	Kind      string       `json:"kind"`
+	Value     string       `json:"value"`
+	Scope     []string     `json:"scope"`
+	Playbook  []TargetPlan `json:"playbook"`
+	Notes     string       `json:"notes,omitempty"`
+	TaskID    string       `json:"taskId,omitempty"`
+	CreatedAt string       `json:"createdAt"`
+}
+
 type State struct {
 	Meta         Meta            `json:"meta"`
 	Engagement   Engagement      `json:"engagement"`
+	Targets      []*Target       `json:"targets"`
 	Tasks        []*Task         `json:"tasks"`
 	Findings     []*Finding      `json:"findings"`
 	Assets       []*Asset        `json:"assets"`
@@ -315,6 +331,9 @@ func (s *Store) ensureDefaults(tools []*ToolDef) {
 	}
 	if s.data.Engagement.Exclusions == nil {
 		s.data.Engagement.Exclusions = []string{}
+	}
+	if s.data.Targets == nil {
+		s.data.Targets = []*Target{}
 	}
 	if s.data.Tasks == nil {
 		s.data.Tasks = []*Task{}

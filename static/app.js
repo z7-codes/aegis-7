@@ -5,7 +5,7 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 const time = v => v ? String(v).replace('T',' ').replace('Z','') : '—';
 const short = (v, n = 90) => { const s = String(v ?? ''); return s.length > n ? s.slice(0, n) + '…' : s; };
 
-let S = { meta:{brand:{}}, tasks:[], findings:[], assets:[], traffic:[], agents:[], logs:[], tools:[], approvals:[] };
+let S = { meta:{brand:{}}, targets:[], tasks:[], findings:[], assets:[], traffic:[], agents:[], logs:[], tools:[], approvals:[] };
 let view = 'overview', selTask = null, selFinding = null, selTraffic = null, taskTab = 'notes';
 let hiddenTypes = new Set();
 
@@ -46,6 +46,7 @@ const VIEWS = {
   overview: ['Overview', 'Live operator situation report'],
   tasks: ['Tasks', 'Execution views · sessions · tool calls · notes · approvals'],
   approvals: ['Approvals', 'Human-in-the-loop decisions — nothing executes without you'],
+  targets: ['Targets', 'Universal ingestion · URL · wildcard · IP/CIDR · mobile · device · source · AI · other'],
   engagement: ['Engagement', 'Program scope · exclusions · identification headers · request budget'],
   graph: ['Asset Graph', 'Domains · IPs · ports · sites · endpoints and their links'],
   traffic: ['Captured Traffic', 'Browser extension evidence, searchable'],
@@ -92,6 +93,7 @@ function render() {
   if (view === 'overview') renderOverview();
   if (view === 'tasks') renderTasks();
   if (view === 'approvals') renderApprovals();
+  if (view === 'targets') renderTargets();
   if (view === 'engagement') renderEngagement();
   if (view === 'graph') renderGraph('graphMain', false);
   if (view === 'traffic') renderTraffic();
@@ -345,6 +347,52 @@ function renderApprovals() {
   </div>`).join('') || '<div class="empty">Queue empty. Proposals and impactful actions land here.</div>';
   $$('#approvalList [data-decide]').forEach(b => b.onclick = () => decide(b.dataset.decide, b.dataset.choice));
 }
+
+/* ---------------- TARGETS ---------------- */
+function targetSummary(t) {
+  const plans = (t.playbook || []).map(p => p.tool).join(', ') || 'no automatic plan';
+  return `<div class="row">
+    <div class="r1"><span class="title">${tag(t.kind || 'unknown', 'ok')} ${esc(short(t.value || t.input, 120))}</span>
+      <span>${tag(t.taskId ? 'task ready' : 'classified', t.taskId ? 'ok' : '')}</span></div>
+    <div class="meta"><span>${esc(t.notes || '')}</span><span>scope: ${esc((t.scope || []).join(', '))}</span><span>plan: ${esc(plans)}</span></div>
+  </div>`;
+}
+
+function renderTargets() {
+  const targets = S.targets || [];
+  $('#targetCount').textContent = String(targets.length);
+  $('#targetList').innerHTML = targets.length
+    ? targets.map(targetSummary).join('')
+    : '<div class="empty">No targets yet. Classify or ingest one above.</div>';
+}
+
+function showTargetResult(label, data) {
+  const t = data.target || data;
+  const plans = (t.playbook || []).map(p => `${p.tool} (${Object.keys(p.params || {}).join(', ') || 'no params'})`).join(' · ') || 'none';
+  const errors = (data.errors || []).length ? `<br><span style="color:var(--danger)">${esc(data.errors.join('; '))}</span>` : '';
+  $('#targetResult').innerHTML = `<strong>${esc(label)}</strong> · ${esc(t.kind || 'unknown')} · scope: ${esc((t.scope || []).join(', '))}<br>
+    <span class="muted">value: ${esc(t.value || '')}</span><br>
+    <span class="muted">plan: ${esc(plans)}</span>${errors}`;
+}
+
+$('#targetClassifyBtn').onclick = async () => {
+  try {
+    const t = await api('/api/targets/classify', 'POST', {input: $('#targetInput').value});
+    showTargetResult('Classified — not stored', t);
+    toast('Target classified; nothing was stored or executed');
+  } catch(e) { toast(e.message, true); }
+};
+
+$('#targetIngestBtn').onclick = async () => {
+  const scope = $('#targetScope').value.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+  const body = {input: $('#targetInput').value, scope, queue: $('#targetQueue').checked};
+  try {
+    const r = await api('/api/targets', 'POST', body);
+    showTargetResult('Ingested — task ' + r.task.id, r);
+    toast(r.task ? 'Task created; proposals remain HITL-gated' : 'Target stored');
+    load();
+  } catch(e) { toast(e.message, true); }
+};
 
 /* ---------------- ENGAGEMENT ---------------- */
 function renderEngagement() {

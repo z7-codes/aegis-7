@@ -344,6 +344,105 @@ func TestBpostPresetLoads(t *testing.T) {
 	}
 }
 
+func TestUniversalTargetClassification(t *testing.T) {
+	cases := []struct {
+		input string
+		kind  string
+		scope string
+	}{
+		{"https://app.example.test/path", "url", "app.example.test"},
+		{"*.example.test", "wildcard", "*.example.test"},
+		{"api.example.test", "domain", "api.example.test"},
+		{"10.0.0.1", "ip", "10.0.0.1"},
+		{"10.0.0.0/8", "cidr", "10.0.0.0/8"},
+		{"./app.apk", "android", "local:android"},
+		{"./app.ipa", "ios", "local:ios"},
+		{"adb:SERIAL123", "device", "local:device:android"},
+		{"ios-device:UDID123", "device", "local:device:ios"},
+		{"/home/z7/repo", "source", "local:source"},
+		{"ai:https://host.example.test/v1/chat/completions", "ai", "host.example.test"},
+		{"model:openai/gpt-4o", "model", "model:openai/gpt-4o"},
+		{"other:lab-console", "other", "manual:lab-console"},
+	}
+	for _, c := range cases {
+		info, err := classifyTarget(c.input)
+		if err != nil {
+			t.Fatalf("classifyTarget(%q): %v", c.input, err)
+		}
+		if info.Kind != c.kind {
+			t.Errorf("classifyTarget(%q).Kind = %q, want %q", c.input, info.Kind, c.kind)
+		}
+		if len(info.Scope) == 0 || info.Scope[0] != c.scope {
+			t.Errorf("classifyTarget(%q).Scope = %v, want first %q", c.input, info.Scope, c.scope)
+		}
+	}
+	if _, err := classifyTarget("not a target"); err == nil {
+		t.Fatal("unrecognized target should be rejected")
+	}
+}
+
+func TestTargetPlaybooksUseRegisteredTools(t *testing.T) {
+	registered := map[string]bool{}
+	for _, tool := range defaultTools() {
+		registered[tool.Name] = true
+	}
+	inputs := []string{
+		"https://example.test/", "*.example.test", "10.0.0.0/8",
+		"./app.apk", "./app.ipa", "adb:SERIAL123", "ios-device:UDID123",
+		"/home/z7/repo", "ai:https://host.example.test/v1/chat/completions",
+	}
+	for _, input := range inputs {
+		info, err := classifyTarget(input)
+		if err != nil {
+			t.Fatalf("classifyTarget(%q): %v", input, err)
+		}
+		if len(info.Playbook) == 0 {
+			t.Errorf("classifyTarget(%q) returned no playbook", input)
+		}
+		for _, plan := range info.Playbook {
+			if !registered[plan.Tool] {
+				t.Errorf("playbook for %q references unregistered tool %q", input, plan.Tool)
+			}
+			if len(plan.Rationale) < 20 {
+				t.Errorf("playbook rationale too short for hard mode: %q", plan.Rationale)
+			}
+		}
+	}
+}
+
+func TestLocalTargetSafety(t *testing.T) {
+	scope := []string{"local:android"}
+	good := map[string]string{"path": "/home/z7/test.apk", "outdir": "/tmp/opencode/aegis-apk"}
+	if err := checkLocalSafety([]string{"apktool", "d", "-o", "/tmp/opencode/aegis-apk", "/home/z7/test.apk"}, good, scope); err != nil {
+		t.Fatalf("valid local target rejected: %v", err)
+	}
+	for _, bad := range []map[string]string{
+		{"path": "/etc/passwd"},
+		{"path": "/home/z7/../../etc/passwd"},
+		{"path": "/home/z7/.ssh/id_rsa"},
+		{"device": "serial;rm -rf /"},
+		{"model": "name\ninjection"},
+	} {
+		if err := checkLocalSafety([]string{"file", bad["path"]}, bad, scope); err == nil {
+			t.Errorf("unsafe local params accepted: %v", bad)
+		}
+	}
+	if err := checkLocalSafety([]string{"file", "/tmp/a"}, map[string]string{"path": "/tmp/a"}, nil); err == nil {
+		t.Fatal("local target without scope must be rejected")
+	}
+}
+
+func TestSafetyForTaskDispatch(t *testing.T) {
+	if err := safetyForTask("android", []string{"file", "/home/z7/app.apk"},
+		map[string]string{"path": "/home/z7/app.apk"}, []string{"local:android"}, nil); err != nil {
+		t.Fatalf("local android safety failed: %v", err)
+	}
+	if err := safetyForTask("url", []string{"curl", "https://evil.test/"},
+		map[string]string{"url": "https://evil.test/"}, []string{"example.test"}, nil); err == nil {
+		t.Fatal("network target outside scope must be rejected")
+	}
+}
+
 func TestBrowserDomToolRegistered(t *testing.T) {
 	var found bool
 	for _, tool := range defaultTools() {

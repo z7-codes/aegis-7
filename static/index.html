@@ -22,6 +22,7 @@
       <button class="nav-item active" data-view="overview"><span class="ico">◈</span>Overview</button>
       <button class="nav-item" data-view="tasks"><span class="ico">▤</span>Tasks<span class="badge" id="badgeTasks">0</span></button>
       <button class="nav-item" data-view="approvals"><span class="ico">⛨</span>Approvals<span class="badge warn" id="badgeApprovals">0</span></button>
+      <button class="nav-item" data-view="targets"><span class="ico">◎</span>Targets</button>
       <button class="nav-item" data-view="engagement"><span class="ico">◎</span>Engagement</button>
       <button class="nav-item" data-view="graph"><span class="ico">⌘</span>Asset Graph</button>
       <button class="nav-item" data-view="traffic"><span class="ico">⇄</span>Traffic</button>
@@ -93,6 +94,27 @@
         <div class="panel">
           <div class="panel-head"><h3>Human-in-the-loop queue</h3><span class="muted">Nothing executes without an explicit decision</span></div>
           <div id="approvalList" class="list"></div>
+        </div>
+      </section>
+
+      <!-- TARGETS -->
+      <section class="view" data-view="targets">
+        <div class="panel form-panel">
+          <div class="panel-head"><h3>Universal target ingestion</h3><span class="muted">URL · wildcard · IP/CIDR · Android · iOS · device · source · AI model · other</span></div>
+          <div class="form-grid">
+            <label style="grid-column:1/-1">Target<input id="targetInput" placeholder="https://host/path, *.example.com, 10.0.0.0/8, ./app.apk, adb:SERIAL, ai:https://host/v1/chat/completions, model:name, other:value"></label>
+            <label style="grid-column:1/-1">Explicit scope override — optional<input id="targetScope" placeholder="Only if you have separate written authorization"></label>
+            <label style="grid-column:1/-1"><input type="checkbox" id="targetQueue"> Queue suggested read-only steps as approvals</label>
+          </div>
+          <div class="form-actions">
+            <button class="btn" id="targetClassifyBtn">Classify only</button>
+            <button class="btn primary" id="targetIngestBtn">Ingest &amp; create task</button>
+          </div>
+          <div id="targetResult" class="scope-line muted">No target classified yet.</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>Known targets</h3><span class="muted" id="targetCount">0</span></div>
+          <div id="targetList" class="list"></div>
         </div>
       </section>
 
