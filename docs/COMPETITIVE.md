@@ -63,6 +63,22 @@ The easy suite uses pinned local Juice Shop `v15.3.0`, DVWA `1.9` at low difficu
 
 The hardened suite remains self-graded: SPA + REST + GraphQL, auth on protected routes, UUID object IDs, rate limiting, generic errors, two tenants, and 24 deterministic seeds. M3.6 finds all 24 seeds at 3/3, including the former eight misses (2 auth-bypass, 2 business-logic, race, CORS-with-credentials, GraphQL field authz, open redirect). SSRF and LFI still rest on target callback artifacts in every run.
 
+## Convergence command
+
+`aegis-7 convergence --format md|json [--out FILE]` emits a deterministic map of
+the researched tool workflows (Penligent, RedCell, ARTEX, XBOW, NodeZero,
+Pentera, Escape, FireCompass, PentestGPT/Strix-style agents), the real Aegis
+control that owns each workflow, and local combo sequences built from the
+existing phase/tool/oracle/playbook registries. `GET /api/convergence` exposes
+the same read-only report.
+
+The report is a design/audit artifact, not a performance measurement. Its
+superiority verdict is `GATED` until `--pilot <artifact.json>` supplies a real
+head-to-head result meeting every threshold: Aegis recall >= 0.85, zero false
+positives, zero out-of-scope requests, determinism >= 1, per-command approval,
+no egress, positive verified margin over each comparator, and no unmeasured
+claim. No public "beats/replaces" copy is valid while the verdict is `GATED`.
+
 ## Where we lose
 
 1. **Five easy seeds remain out of family:** descriptive surfaces without captured request/response evidence for the safe replay path. M3.6 did not rerun the easy suite; 1/6 is the last accepted M3.5 number.

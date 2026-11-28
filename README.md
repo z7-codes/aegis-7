@@ -79,6 +79,7 @@ are never guessed around.
 | Authenticated testing via credential vault | `/api/auth`, session and bearer tools |
 | Any Linux PATH tool via argv template | Tools Registry |
 | Local duplicate reduction by fingerprint | Findings, report generation |
+| Deterministic capability-convergence map with evidence-gated verdict | `aegis-7 convergence`, `GET /api/convergence` |
 
 ## Safety model
 
@@ -118,6 +119,16 @@ Placeholders: `{domain}`, `{url}`, `{host}`, `{path}`, `{wordlist}`,
 propose → safety + scope check → approval row → approve → argv runs →
 stdout/stderr captured → assets ingested → note written → log recorded
 ```
+
+### Convergence map
+
+`aegis-7 convergence --format md|json [--out FILE] [--pilot FILE]` emits a
+deterministic, local-only map of the workflows covered by offensive-security
+tools, the Aegis controls that own those workflows, and safe combo sequences.
+No external tool is contacted or executed. The verdict stays `GATED` unless a
+real head-to-head pilot artifact satisfies the recall, false-positive,
+out-of-scope, approval, determinism, and no-egress thresholds. The same report
+is available read-only at `GET /api/convergence`.
 
 ## API
 

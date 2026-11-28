@@ -50,6 +50,9 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "AEGIS-7", "footer": "Built for Z7"})
 	})
+	mux.HandleFunc("GET /api/convergence", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, buildConvergenceReport(""))
+	})
 	mux.HandleFunc("GET /api/state", srv.getState)
 	mux.HandleFunc("GET /api/brand", srv.getBrand)
 	mux.HandleFunc("GET /api/engagement", srv.getEngagement)
