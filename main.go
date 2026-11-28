@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -75,7 +77,163 @@ func staticHandler() http.Handler {
 	})
 }
 
+func isM1Command(s string) bool {
+	switch s {
+	case "run", "resume", "stop", "status":
+		return true
+	default:
+		return false
+	}
+}
+
+func cliError(format string, args ...any) int {
+	fmt.Fprintf(os.Stderr, "aegis-7: "+format+"\n", args...)
+	return 2
+}
+
+func printCursor(r *Run) {
+	if len(r.Cursor) == 0 {
+		fmt.Printf("cursor: {}\n")
+		return
+	}
+	keys := make([]string, 0, len(r.Cursor))
+	for k := range r.Cursor {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, fmt.Sprintf("%s=%d", k, r.Cursor[k]))
+	}
+	fmt.Printf("cursor: %s\n", strings.Join(parts, " "))
+}
+
+func printRunStatus(r *Run) error {
+	store, err := NewFindingsStore(r)
+	if err != nil {
+		return err
+	}
+	findings, leads, err := store.Counts()
+	if err != nil {
+		return err
+	}
+	limit := r.Budget.MaxRequests
+	if limit <= 0 {
+		limit = -1
+	}
+	fmt.Printf("id: %s\n", r.ID)
+	fmt.Printf("phase: %s\n", r.Phase)
+	fmt.Printf("requests: %d/%d\n", r.RequestsUsed, limit)
+	fmt.Printf("verified: %d\n", findings)
+	fmt.Printf("leads: %d\n", leads)
+	fmt.Printf("stopped: %t\n", r.Stopped)
+	printCursor(r)
+	return nil
+}
+
+func runCLI(args []string) int {
+	if len(args) == 0 {
+		return cliError("missing subcommand (run|resume|stop|status)")
+	}
+	cmd := args[0]
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+
+	switch cmd {
+	case "run":
+		id := fs.String("id", "", "run id (default: generated)")
+		scopePath := fs.String("scope", "", "scope file (required)")
+		maxRequests := fs.Int("max-requests", 1000, "maximum requests")
+		maxTime := fs.Duration("max-time", 0, "maximum run time (0 = unlimited)")
+		maxDepth := fs.Int("max-depth", 0, "maximum cursor depth (0 = unlimited)")
+		autopilot := fs.Bool("autopilot", false, "explicit autonomy opt-in (not available in M1)")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if *autopilot {
+			return cliError("--autopilot is not available in M1; production targets stay HITL")
+		}
+		if strings.TrimSpace(*scopePath) == "" {
+			return cliError("run requires --scope <file>")
+		}
+		b, err := os.ReadFile(*scopePath)
+		if err != nil {
+			return cliError("read scope: %v", err)
+		}
+		if _, err := ParseScope(bytes.NewReader(b)); err != nil {
+			return cliError("invalid scope: %v", err)
+		}
+		runID := strings.TrimSpace(*id)
+		if runID == "" {
+			runID = fmt.Sprintf("run-%d", time.Now().UnixNano())
+		}
+		r, err := NewRun(runID, HashScopeBytes(b), Budget{
+			MaxRequests: *maxRequests,
+			MaxTime:     *maxTime,
+			MaxDepth:    *maxDepth,
+		})
+		if err != nil {
+			return cliError("create run: %v", err)
+		}
+		if _, err := NewFindingsStore(r); err != nil {
+			return cliError("prepare findings: %v", err)
+		}
+		fmt.Printf("created run %s at phase %s\n", r.ID, r.Phase)
+		if err := printRunStatus(r); err != nil {
+			return cliError("status: %v", err)
+		}
+		return 0
+	case "resume", "stop", "status":
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		if len(fs.Args()) != 1 {
+			return cliError("%s requires exactly one run id", cmd)
+		}
+		id := fs.Args()[0]
+		switch cmd {
+		case "resume":
+			r, err := Resume(id)
+			if err != nil {
+				return cliError("resume %s: %v", id, err)
+			}
+			fmt.Printf("resumed run %s at phase %s\n", r.ID, r.Phase)
+			if err := printRunStatus(r); err != nil {
+				return cliError("status: %v", err)
+			}
+			return 0
+		case "stop":
+			if err := Stop(id); err != nil {
+				return cliError("stop %s: %v", id, err)
+			}
+			r, err := LoadRun(id)
+			if err != nil {
+				return cliError("load %s: %v", id, err)
+			}
+			if err := r.DrainAndCheckpoint(); err != nil {
+				return cliError("checkpoint %s: %v", id, err)
+			}
+			fmt.Printf("stop requested for run %s; checkpointed\n", id)
+			return 0
+		case "status":
+			r, err := LoadRun(id)
+			if err != nil {
+				return cliError("load %s: %v", id, err)
+			}
+			if err := printRunStatus(r); err != nil {
+				return cliError("status: %v", err)
+			}
+			return 0
+		}
+	}
+	return cliError("unknown subcommand %q", cmd)
+}
+
 func main() {
+	if len(os.Args) > 1 && isM1Command(os.Args[1]) {
+		os.Exit(runCLI(os.Args[1:]))
+	}
+
 	addr := flag.String("addr", "127.0.0.1:8787", "listen address")
 	dataPath := flag.String("data", "data/state.json", "state file path")
 	flag.Parse()
