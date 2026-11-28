@@ -556,3 +556,25 @@ func TestHuntAdviceCapsCandidatesPerSurface(t *testing.T) {
 		t.Fatalf("surface cap was not counted: %+v", resp)
 	}
 }
+
+func TestHuntAdviceExplainsMissingUsername(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	st.Engagement.Username = ""
+	st.Traffic = append(st.Traffic, &TrafficEntry{
+		ID: "traf-1", URL: "https://lab.example.test/api/v1", Method: "GET", Status: 200,
+		Host: "lab.example.test", TaskID: task.ID,
+		ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+		ResponseBody:    `{"id":1}`, At: now(),
+	})
+
+	resp, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.SkippedNoUsername < 1 {
+		t.Fatalf("missing username was counted as the wrong reason: %+v", resp)
+	}
+	if !strings.Contains(strings.ToLower(resp.Note), "username") {
+		t.Fatalf("zero-candidate note must explain the username gap: %q", resp.Note)
+	}
+}

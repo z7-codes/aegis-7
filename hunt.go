@@ -134,7 +134,10 @@ type HuntAdviceResponse struct {
 	SkippedUnsafe      int                `json:"skippedUnsafe"`
 	SkippedMissingTool int                `json:"skippedMissingTool"`
 	SkippedNoRationale int                `json:"skippedNoRationale"`
-	SkippedSurfaceCap  int                `json:"skippedSurfaceCap,omitempty"`
+	SkippedNoUsername  int                `json:"skippedNoUsername"`
+	SkippedNoAssertion int                `json:"skippedNoAssertion"`
+	SkippedSurfaceCap  int                `json:"skippedSurfaceCap"`
+	SkippedBudget      int                `json:"skippedBudget"`
 	Note               string             `json:"note"`
 }
 
@@ -831,6 +834,27 @@ func huntSignature(taskID, tool string, params map[string]string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func huntNoCandidatesNote(resp *HuntAdviceResponse) string {
+	reasons := []string{}
+	add := func(label string, n int) {
+		if n > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d %s", n, label))
+		}
+	}
+	add("skipped because the engagement username is not set; set Engagement.Username", resp.SkippedNoUsername)
+	add("skipped because the rationale was too short", resp.SkippedNoRationale)
+	add("skipped as unsafe or out of scope", resp.SkippedUnsafe)
+	add("skipped because the tool was missing or disabled", resp.SkippedMissingTool)
+	add("skipped as an already tested duplicate", resp.SkippedDuplicate)
+	add("skipped by the two-per-surface cap", resp.SkippedSurfaceCap)
+	add("skipped because a check has no assertion configured", resp.SkippedNoAssertion)
+	add("skipped by the response budget", resp.SkippedBudget)
+	if len(reasons) == 0 {
+		return "No candidates: no evidence-backed pattern matched the reviewed surfaces."
+	}
+	return "No candidates: " + strings.Join(reasons, "; ") + "."
+}
+
 func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error) {
 	if limit < 1 {
 		limit = 1
@@ -940,7 +964,7 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 				argv, err := buildArgs(def, params, task, st.Engagement)
 				if err != nil {
 					if strings.Contains(strings.ToLower(err.Error()), "username") {
-						resp.SkippedNoRationale++
+						resp.SkippedNoUsername++
 					} else {
 						resp.SkippedUnsafe++
 					}
@@ -1000,9 +1024,13 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 		return candidates[i].ID < candidates[j].ID
 	})
 	if len(candidates) > limit {
+		resp.SkippedBudget += len(candidates) - limit
 		candidates = candidates[:limit]
 	}
 	resp.Candidates = candidates
+	if len(candidates) == 0 {
+		resp.Note = huntNoCandidatesNote(&resp)
+	}
 	if len(candidates) > 0 {
 		top := candidates[0]
 		resp.Recommendation = &top
