@@ -345,3 +345,35 @@ func TestHuntAdviceEmitsGraphQLIntrospectionWithJSONBody(t *testing.T) {
 		t.Fatalf("graphql-introspection candidate was not emitted: %+v", resp.Candidates)
 	}
 }
+
+func TestHuntAdvicePreservesQueryStrings(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	for _, id := range []string{"1", "2"} {
+		st.Traffic = append(st.Traffic, &TrafficEntry{
+			ID: "traf-query-" + id, URL: "https://lab.example.test/api/v1?id=" + id,
+			Method: "GET", Status: 200, Host: "lab.example.test", TaskID: task.ID,
+			ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+			ResponseBody:    `{"id":` + id + `}`, At: now(),
+		})
+	}
+
+	resp, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for _, candidate := range resp.Candidates {
+		switch candidate.Params["url"] {
+		case "https://lab.example.test/api/v1?id=1":
+			ids["1"] = candidate.ID
+		case "https://lab.example.test/api/v1?id=2":
+			ids["2"] = candidate.ID
+		}
+	}
+	if ids["1"] == "" || ids["2"] == "" {
+		t.Fatalf("query-bearing candidates were not emitted: %+v", resp.Candidates)
+	}
+	if ids["1"] == ids["2"] {
+		t.Fatalf("query variants must have distinct signatures: %+v", ids)
+	}
+}

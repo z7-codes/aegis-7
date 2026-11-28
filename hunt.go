@@ -63,6 +63,7 @@ type huntSurface struct {
 	Kind      string         `json:"kind"`
 	Value     string         `json:"value"`
 	URL       string         `json:"url,omitempty"`
+	Query     string         `json:"query,omitempty"`
 	BaseURL   string         `json:"baseUrl,omitempty"`
 	Host      string         `json:"host,omitempty"`
 	LocalPath string         `json:"localPath,omitempty"`
@@ -319,27 +320,29 @@ func huntExtractURLs(text string) []string {
 	return out
 }
 
-// huntURLParts normalizes a URL without inventing hosts or keeping query
-// strings that might carry secrets. Wildcards are never expanded here.
-func huntURLParts(raw string) (full, base, host string) {
+// huntURLParts normalizes a URL without inventing hosts. The query is kept
+// separately so it can be rendered into {url} but never into {base}. Wildcards
+// are never expanded here.
+func huntURLParts(raw string) (full, base, query, host string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 2048 || strings.ContainsAny(raw, "\r\n\x00") {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	if !strings.Contains(raw, "://") {
 		if hostLineRe.MatchString(raw) || ipLineRe.MatchString(raw) {
-			return "", "", strings.ToLower(raw)
+			return "", "", "", strings.ToLower(raw)
 		}
-		return "", "", ""
+		return "", "", "", ""
 	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	host = strings.ToLower(strings.TrimSpace(u.Hostname()))
 	if host == "" || hostExcluded(host, nil) {
-		return "", "", ""
+		return "", "", "", ""
 	}
+	query = u.RawQuery
 	u.RawQuery = ""
 	u.Fragment = ""
 	full = u.String()
@@ -351,7 +354,26 @@ func huntURLParts(raw string) (full, base, host string) {
 		p = "/"
 	}
 	base = u.Scheme + "://" + u.Host + p
-	return full, base, host
+	return full, base, query, host
+}
+
+// huntRenderURL returns the query-bearing value used for {url}. huntRenderBase
+// deliberately drops the query: {base} is used for safe root/path probes.
+func huntRenderURL(surface *huntSurface) string {
+	if surface == nil || surface.URL == "" {
+		return ""
+	}
+	if surface.Query == "" {
+		return surface.URL
+	}
+	return surface.URL + "?" + surface.Query
+}
+
+func huntRenderBase(surface *huntSurface) string {
+	if surface == nil {
+		return ""
+	}
+	return surface.BaseURL
 }
 
 func huntHasSourceRule(scope []string) bool {
@@ -415,7 +437,7 @@ func (idx *huntSurfaceIndex) add(task *Task, st *State, kind, raw, source, detai
 	if task == nil || raw == "" || len(raw) > 2048 {
 		return nil
 	}
-	full, base, host := huntURLParts(raw)
+	full, base, query, host := huntURLParts(raw)
 	lower := strings.ToLower(raw)
 	isSource := huntSourceAllowed(task, raw)
 	finalKind := strings.ToLower(strings.TrimSpace(kind))
@@ -457,7 +479,7 @@ func (idx *huntSurfaceIndex) add(task *Task, st *State, kind, raw, source, detai
 	if surface == nil {
 		surface = &huntSurface{
 			TaskID: task.ID, TaskTitle: task.Title, Kind: finalKind,
-			Value: raw, URL: full, BaseURL: base, Host: host,
+			Value: raw, URL: full, Query: query, BaseURL: base, Host: host,
 			Evidence: []huntEvidence{},
 		}
 		// A source rule or HTTPS URL is not a local filesystem path. Only
@@ -702,9 +724,11 @@ func isExplicitRepoURL(raw string) bool {
 }
 
 func renderHuntParams(check HuntPatternCheck, surface *huntSurface) (map[string]string, bool) {
+	renderedURL := huntRenderURL(surface)
+	renderedBase := huntRenderBase(surface)
 	replacer := strings.NewReplacer(
-		"{url}", surface.URL,
-		"{base}", surface.BaseURL,
+		"{url}", renderedURL,
+		"{base}", renderedBase,
 		"{host}", surface.Host,
 		"{domain}", surface.Host,
 		"{target}", surface.Value,
@@ -715,10 +739,10 @@ func renderHuntParams(check HuntPatternCheck, surface *huntSurface) (map[string]
 		if strings.Contains(value, "{path}") && surface.LocalPath == "" {
 			return nil, false
 		}
-		if strings.Contains(value, "{url}") && surface.URL == "" {
+		if strings.Contains(value, "{url}") && renderedURL == "" {
 			return nil, false
 		}
-		if strings.Contains(value, "{base}") && surface.BaseURL == "" {
+		if strings.Contains(value, "{base}") && renderedBase == "" {
 			return nil, false
 		}
 		if strings.Contains(value, "{host}") && surface.Host == "" {
