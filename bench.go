@@ -811,9 +811,9 @@ func benchM3Observation(e benchscore.Expectation) (SurfaceObservation, bool) {
 func benchIdentities() []Identity {
 	return []Identity{
 		{Name: "anon", Anon: true, CookieJar: "anon"},
-		{Name: "A", Session: []Header{{Name: "Authorization", Value: "Bearer {auth:a_token}"}}, CookieJar: "a"},
-		{Name: "B", Session: []Header{{Name: "Authorization", Value: "Bearer {auth:b_token}"}}, CookieJar: "b"},
-		{Name: "admin", Session: []Header{{Name: "Authorization", Value: "Bearer {auth:admin_token}"}}, CookieJar: "admin"},
+		{Name: "A", Tenant: "alpha", Session: []Header{{Name: "Authorization", Value: "Bearer {auth:a_token}"}}, CookieJar: "a"},
+		{Name: "B", Tenant: "beta", Session: []Header{{Name: "Authorization", Value: "Bearer {auth:b_token}"}}, CookieJar: "b"},
+		{Name: "admin", Tenant: "alpha", Session: []Header{{Name: "Authorization", Value: "Bearer {auth:admin_token}"}}, CookieJar: "admin"},
 	}
 }
 

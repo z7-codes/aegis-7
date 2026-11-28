@@ -210,6 +210,117 @@ func TestRunMatrixOwnershipIntegration(t *testing.T) {
 	}
 }
 
+func TestRunMatrixTenantPlaceholderReplay(t *testing.T) {
+	requested := []string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested = append(requested, r.URL.Path)
+		if strings.Contains(r.URL.Path, "{") || r.URL.Path != "/api/orgs/alpha/users" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") == "" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"request failed"}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"users":[{"id":"u1","tenant":"alpha","email":"alpha-user@example","role":"admin","secret":"ALPHA-TENANT-SECRET"}]}`))
+	}))
+	defer server.Close()
+
+	parsed, err := url.Parse(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := &Scope{AllowHosts: []string{"127.0.0.1"}, AllowPorts: []int{port}}
+	surface := Surface{
+		Method: httpMethodGet,
+		URL:    server.URL + "/api/orgs/{orgId}/users",
+		Class:  SurfaceClassObject,
+	}
+	identities := []Identity{
+		{Name: "anon", Anon: true},
+		{Name: "A", Tenant: "alpha", Session: []Header{{Name: "Authorization", Value: "Bearer A"}}},
+		{Name: "B", Tenant: "beta", Session: []Header{{Name: "Authorization", Value: "Bearer B"}}},
+	}
+	results, err := RunMatrixWithClient(t.Context(), surface, identities, scope, server.Client())
+	if err != nil {
+		t.Fatalf("RunMatrixWithClient: %v", err)
+	}
+	var baseline, cross DiffResult
+	for _, result := range results {
+		if result.Variant == "baseline" {
+			baseline = result
+		}
+		if strings.EqualFold(result.Identity, "B") {
+			cross = result
+		}
+	}
+	if len(requested) == 0 {
+		t.Fatal("no requests reached the test server")
+	}
+	for _, path := range requested {
+		if path != "/api/orgs/alpha/users" {
+			t.Fatalf("unresolved tenant placeholder in request path %q", path)
+		}
+	}
+	if !strings.Contains(baseline.Evidence[0].Request, "/api/orgs/alpha/users") {
+		t.Fatalf("baseline did not resolve owner tenant: %s", baseline.Evidence[0].Request)
+	}
+	if cross.Status != VerdictVerified || cross.Confidence < 0.85 {
+		t.Fatalf("cross-tenant result = %+v, want VERIFIED at >=0.85", cross)
+	}
+	if !strings.Contains(cross.Evidence[0].Request, "/api/orgs/alpha/users") {
+		t.Fatalf("cross-tenant replay did not target owner tenant: %s", cross.Evidence[0].Request)
+	}
+}
+
+func TestReplaceTenantPlaceholders(t *testing.T) {
+	url, body := replaceTenantPlaceholders(
+		"/api/orgs/{orgId}/users?tenant={tenant}",
+		`{"tenant":"{tenant}","org":"{org}","id":"{tenantId}"}`,
+		"alpha",
+	)
+	wantURL := "/api/orgs/alpha/users?tenant=alpha"
+	if url != wantURL {
+		t.Fatalf("url = %q, want %q", url, wantURL)
+	}
+	for _, want := range []string{`"tenant":"alpha"`, `"org":"alpha"`, `"id":"alpha"`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body %q missing %q", body, want)
+		}
+	}
+	url, body = replaceTenantPlaceholders("/api/{orgId}", `{"tenant":"{tenant}"}`, "")
+	if url != "/api/{orgId}" || !strings.Contains(body, "{tenant}") {
+		t.Fatalf("empty tenant must not rewrite placeholders: url=%q body=%q", url, body)
+	}
+}
+
+func TestMatrixVariantsTenantPlaceholderNoSpuriousDowngrade(t *testing.T) {
+	surface := Surface{
+		Method: httpMethodGet,
+		URL:    "http://surface.invalid/api/orgs/{orgId}/users",
+		Class:  SurfaceClassAdmin,
+	}
+	variants := matrixVariants(surface, Identity{Name: "admin", Tenant: "alpha"}, []Identity{{Name: "B", Tenant: "beta"}})
+	resolved := false
+	for _, variant := range variants {
+		if strings.Contains(variant.label, "api-version-downgrade") {
+			t.Fatalf("tenant placeholder must not masquerade as API downgrade: %+v", variant)
+		}
+		if strings.HasPrefix(variant.label, "replay:") && strings.Contains(variant.url, "/api/orgs/alpha/users") {
+			resolved = true
+		}
+	}
+	if !resolved {
+		t.Fatalf("no replay resolved the owner tenant: %+v", variants)
+	}
+}
+
 func TestRunMatrixSkipsAdminWhenAbsent(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") == "" {

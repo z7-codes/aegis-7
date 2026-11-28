@@ -32,6 +32,7 @@ type Header struct {
 type Identity struct {
 	Name      string   `json:"name"`
 	Anon      bool     `json:"anon,omitempty"`
+	Tenant    string   `json:"tenant,omitempty"`
 	Session   []Header `json:"session,omitempty"`
 	VaultKey  string   `json:"vault_key,omitempty"`
 	CookieJar string   `json:"cookie_jar,omitempty"`
@@ -188,7 +189,8 @@ func RunMatrixWithClient(ctx context.Context, s Surface, ids []Identity, sc *Sco
 	}
 
 	results := []DiffResult{}
-	baseline, err := replaySurface(ctx, client, owner, s.Method, s.URL, s.Body, "baseline:")
+	baselineURL, baselineBody := applyTenantVariant(s, owner)
+	baseline, err := replaySurface(ctx, client, owner, s.Method, baselineURL, baselineBody, "baseline:")
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +224,7 @@ func RunMatrixWithClient(ctx context.Context, s Surface, ids []Identity, sc *Sco
 		return results, nil
 	}
 
-	variants := matrixVariants(s, targets)
+	variants := matrixVariants(s, owner, targets)
 	for _, variant := range variants {
 		if len(results) >= diffMaxRequests {
 			break
@@ -258,7 +260,7 @@ type matrixVariant struct {
 	label    string
 }
 
-func matrixVariants(s Surface, targets []Identity) []matrixVariant {
+func matrixVariants(s Surface, owner Identity, targets []Identity) []matrixVariant {
 	out := []matrixVariant{}
 	refs := append([]ObjectRef(nil), s.Refs...)
 	if len(refs) > diffMaxRefs {
@@ -269,6 +271,7 @@ func matrixVariants(s Surface, targets []Identity) []matrixVariant {
 	}
 	for _, ref := range refs {
 		url, body := applyRefVariant(s, ref)
+		url, body = replaceTenantPlaceholders(url, body, owner.Tenant)
 		for _, id := range targets {
 			out = append(out, matrixVariant{
 				identity: id, method: s.Method, url: url, body: body,
@@ -286,17 +289,37 @@ func matrixVariants(s Surface, targets []Identity) []matrixVariant {
 		}
 		if lowPriv.Name != "" {
 			for _, method := range []string{httpMethodPost, httpMethodPut, httpMethodPatch, httpMethodDelete} {
-				out = append(out, matrixVariant{identity: lowPriv, method: method, url: s.URL, body: s.Body,
+				url, body := replaceTenantPlaceholders(s.URL, s.Body, owner.Tenant)
+				out = append(out, matrixVariant{identity: lowPriv, method: method, url: url, body: body,
 					label: "method-fuzz:" + method})
 			}
 			downgraded := strings.Replace(s.URL, "/api/v1/", "/api/", 1)
 			if downgraded != s.URL {
-				out = append(out, matrixVariant{identity: lowPriv, method: s.Method, url: downgraded, body: s.Body,
+				downgraded, downgradedBody := replaceTenantPlaceholders(downgraded, s.Body, owner.Tenant)
+				out = append(out, matrixVariant{identity: lowPriv, method: s.Method, url: downgraded, body: downgradedBody,
 					label: "api-version-downgrade:+/api/"})
 			}
 		}
 	}
 	return out
+}
+
+// applyTenantVariant resolves tenant/org placeholders against the identity
+// that owns the baseline object. Replays keep the owner tenant in the path so
+// a second principal is tested for cross-tenant access to the same resource.
+func applyTenantVariant(s Surface, id Identity) (string, string) {
+	return replaceTenantPlaceholders(s.URL, s.Body, id.Tenant)
+}
+
+func replaceTenantPlaceholders(url, body, tenant string) (string, string) {
+	if strings.TrimSpace(tenant) == "" {
+		return url, body
+	}
+	for _, placeholder := range []string{"{tenant}", "{tenantId}", "{org}", "{orgId}"} {
+		url = strings.ReplaceAll(url, placeholder, tenant)
+		body = strings.ReplaceAll(body, placeholder, tenant)
+	}
+	return url, body
 }
 
 func applyRefVariant(s Surface, ref ObjectRef) (string, string) {
