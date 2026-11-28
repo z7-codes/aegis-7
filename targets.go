@@ -126,6 +126,21 @@ func classifyTarget(raw string) (*Target, error) {
 	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
 		return classifyURL(input, false)
 	}
+	if strings.HasPrefix(lower, "source:") {
+		rest := strings.TrimSpace(input[len("source:"):])
+		if rest == "" {
+			return nil, fmt.Errorf("source target requires a URL or local path")
+		}
+		if strings.HasPrefix(strings.ToLower(rest), "http://") || strings.HasPrefix(strings.ToLower(rest), "https://") {
+			return classifyURL(rest, false)
+		}
+		path, err := cleanLocalPath(rest)
+		if err != nil {
+			return nil, err
+		}
+		return newTarget("source", path, []string{"local:source"}, sourcePlans(path),
+			"Source tree target. Static analysis is read-only; any IaC or deployed change needs separate authorization."), nil
+	}
 
 	if strings.Contains(input, "*") {
 		domain := strings.TrimPrefix(strings.TrimPrefix(lower, "*."), "*")
@@ -193,7 +208,7 @@ func classifyURL(raw string, ai bool) (*Target, error) {
 		return nil, fmt.Errorf("URL scheme must be http or https")
 	}
 	host := strings.ToLower(u.Hostname())
-	value := u.String()
+	value := strings.TrimSuffix(u.String(), "/")
 	if ai || looksLikeAIEndpoint(u.EscapedPath()) {
 		return &Target{
 			Input: strings.TrimSpace(raw), Kind: "ai", Value: value,
@@ -201,11 +216,53 @@ func classifyURL(raw string, ai bool) (*Target, error) {
 			Notes: "AI/model endpoint. Bearer token comes from the vault; do not send real customer prompts or payment data.",
 		}, nil
 	}
+	if isSourceURL(u) {
+		plans := sourceURLPlans(value)
+		notes := "Source-code asset. Only the listed repository/organization and its public refs may be inspected; no pushing, forking, issue edits or third-party repositories."
+		if len(plans) == 0 {
+			notes = "Source-code organization asset. No Git ref proposal is generated for an organization URL; select an explicitly listed repository before any read-only Git command."
+		}
+		return &Target{
+			Input: strings.TrimSpace(raw), Kind: "source", Value: value,
+			Scope: []string{"source:" + value}, Playbook: plans,
+			Notes: notes,
+		}, nil
+	}
 	return &Target{
 		Input: strings.TrimSpace(raw), Kind: "url", Value: value,
 		Scope: []string{host}, Playbook: urlPlans(value),
 		Notes: "Exact host scope; subdomains require an explicit wildcard target.",
 	}, nil
+}
+
+var sourceHosts = map[string]bool{
+	"github.com": true, "gitlab.com": true, "bitbucket.org": true, "codeberg.org": true,
+}
+
+func isSourceURL(u *url.URL) bool {
+	if u == nil || !sourceHosts[strings.ToLower(u.Hostname())] {
+		return false
+	}
+	path := strings.Trim(strings.ToLower(u.EscapedPath()), "/")
+	return path != ""
+}
+
+func sourceURLPlans(raw string) []TargetPlan {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return nil
+	}
+	parts := strings.Split(strings.Trim(strings.ToLower(u.EscapedPath()), "/"), "/")
+	// A one-segment code-host URL is an organization/user page, not a Git
+	// repository. Proposing git ls-remote against it produces a predictable
+	// "repository not found" failure, so require an explicit repository URL.
+	if len(parts) < 2 {
+		return nil
+	}
+	return []TargetPlan{{
+		Tool: "repo-ls-remote", Params: map[string]string{"url": raw},
+		Rationale: "Read-only Git ref listing for the explicitly listed source-code repository",
+	}}
 }
 
 func looksLikeAIEndpoint(path string) bool {

@@ -32,6 +32,9 @@ func TestHostInScope(t *testing.T) {
 	if hostInScope("api.strict.test", []string{"strict.test"}, nil) {
 		t.Error("an exact host rule must not authorize its subdomains")
 	}
+	if hostInScope("github.com", []string{"source:https://github.com/ESA"}, nil) {
+		t.Error("a source-code scope rule must not authorize generic web requests")
+	}
 }
 
 func TestCheckSafetyBlocksIMDSAndOutOfScope(t *testing.T) {
@@ -360,6 +363,8 @@ func TestUniversalTargetClassification(t *testing.T) {
 		{"adb:SERIAL123", "device", "local:device:android"},
 		{"ios-device:UDID123", "device", "local:device:ios"},
 		{"/home/z7/repo", "source", "local:source"},
+		{"https://github.com/ESA", "source", "source:https://github.com/ESA"},
+		{"source:https://github.com/ESA", "source", "source:https://github.com/ESA"},
 		{"ai:https://host.example.test/v1/chat/completions", "ai", "host.example.test"},
 		{"model:openai/gpt-4o", "model", "model:openai/gpt-4o"},
 		{"other:lab-console", "other", "manual:lab-console"},
@@ -389,7 +394,7 @@ func TestTargetPlaybooksUseRegisteredTools(t *testing.T) {
 	inputs := []string{
 		"https://example.test/", "*.example.test", "10.0.0.0/8",
 		"./app.apk", "./app.ipa", "adb:SERIAL123", "ios-device:UDID123",
-		"/home/z7/repo", "ai:https://host.example.test/v1/chat/completions",
+		"/home/z7/repo", "https://github.com/ESA/ESA-Website", "ai:https://host.example.test/v1/chat/completions",
 	}
 	for _, input := range inputs {
 		info, err := classifyTarget(input)
@@ -407,6 +412,23 @@ func TestTargetPlaybooksUseRegisteredTools(t *testing.T) {
 				t.Errorf("playbook rationale too short for hard mode: %q", plan.Rationale)
 			}
 		}
+	}
+}
+
+func TestSourceURLPlaybookRequiresRepository(t *testing.T) {
+	org, err := classifyTarget("https://github.com/ESA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if org.Kind != "source" || len(org.Playbook) != 0 {
+		t.Fatalf("organization URL must classify as source with no automatic Git playbook: kind=%q playbook=%v", org.Kind, org.Playbook)
+	}
+	repo, err := classifyTarget("https://github.com/ESA/ESA-Website")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo.Kind != "source" || len(repo.Playbook) != 1 || repo.Playbook[0].Tool != "repo-ls-remote" {
+		t.Fatalf("repository URL must offer a read-only Git playbook: kind=%q playbook=%v", repo.Kind, repo.Playbook)
 	}
 }
 
@@ -429,6 +451,24 @@ func TestLocalTargetSafety(t *testing.T) {
 	}
 	if err := checkLocalSafety([]string{"file", "/tmp/a"}, map[string]string{"path": "/tmp/a"}, nil); err == nil {
 		t.Fatal("local target without scope must be rejected")
+	}
+}
+
+func TestSourceURLSafety(t *testing.T) {
+	scope := []string{"source:https://github.com/ESA"}
+	good := map[string]string{"url": "https://github.com/ESA/ESA-Website"}
+	if err := checkLocalSafety([]string{"git", "ls-remote", good["url"]}, good, scope); err != nil {
+		t.Fatalf("in-scope source repo rejected: %v", err)
+	}
+	for _, bad := range []map[string]string{
+		{"url": "https://github.com/other-org/repo"},
+		{"url": "http://github.com/ESA/repo"},
+		{"url": "https://github.com/ESA/repo?x=1"},
+		{"url": "https://evil.test/ESA/repo"},
+	} {
+		if err := checkLocalSafety([]string{"git", "ls-remote", bad["url"]}, bad, scope); err == nil {
+			t.Errorf("unsafe source URL accepted: %v", bad)
+		}
 	}
 }
 

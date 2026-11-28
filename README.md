@@ -213,7 +213,7 @@ Supported forms and explicit prefixes:
 | Android artifact | `android` | `./app.apk`, `apk:./app.apk` |
 | iOS artifact | `ios` | `./app.ipa`, `ipa:./app.ipa` |
 | Device | `device` | `adb:SERIAL`, `ios-device:UDID`, `device:usb` |
-| Source tree | `source` | `/home/z7/repo`, `./src/main.go` |
+| Source tree or code host | `source` | `/home/z7/repo`, `./src/main.go`, `source:https://github.com/ESA` |
 | Model identifier | `model` | `model:openai/gpt-4o` |
 | Anything else | `other` | `other:lab-router-console` |
 
@@ -227,7 +227,10 @@ decision. `POST /api/targets/batch` ingests multiple inputs in one call, and
 Suggested tool families include `subfinder`, `dnsx`, `curl-crtsh`, `httpx`, `nmap-lab`,
 `browser-dom`, `file-inspect`, `archive-list`, `binary-strings`, `apk-decompile`,
 `adb-devices`, `adb-properties`, `adb-packages`, `ios-device-info`, `git-status-path`,
-`trufflehog`, `semgrep`, `http-get-bearer` and `http-post-json-bearer`. AEGIS-7 refuses to
+`repo-ls-remote`, `trufflehog`, `semgrep`, `http-get-bearer` and `http-post-json-bearer`. A listed
+GitHub/GitLab organization URL is classified as `source`, not as a generic web URL, but it produces no
+automatic Git command; an explicit repository URL is required and its read-only ref listing is scoped
+to that exact source path. AEGIS-7 refuses to
 invent scope: missing binaries are simply marked `MISSING` in the Tools Registry, and
 dynamic mobile/model steps need their own explicit authorization.
 

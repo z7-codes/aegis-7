@@ -142,6 +142,11 @@ func hostMatchesRule(host, rule string) bool {
 	if rule == "" || rule == "*" {
 		return true
 	}
+	// Source-code scope rules are validated by checkSourceURL, never by the
+	// HTTP host allow-list.
+	if strings.HasPrefix(rule, "source:") {
+		return false
+	}
 	if _, network, err := net.ParseCIDR(rule); err == nil {
 		if ip := net.ParseIP(host); ip != nil {
 			return network.Contains(ip)
@@ -275,6 +280,11 @@ func checkLocalSafety(argv []string, params map[string]string, scope []string) e
 	if len(scope) == 0 {
 		return errors.New("no scope defined on task; refusing tool proposal")
 	}
+	if raw, ok := params["url"]; ok && strings.TrimSpace(raw) != "" {
+		if err := checkSourceURL(raw, scope); err != nil {
+			return err
+		}
+	}
 	for _, key := range []string{"path", "outdir"} {
 		raw, ok := params[key]
 		if !ok || strings.TrimSpace(raw) == "" {
@@ -311,6 +321,31 @@ func checkLocalSafety(argv []string, params map[string]string, scope []string) e
 		return errors.New("unsafe model parameter")
 	}
 	return nil
+}
+
+// checkSourceURL allows read-only Git operations only against an exact source
+// asset recorded in scope. A source:github.com/org rule covers that org's
+// public repositories, but never another host, org or arbitrary URL.
+func checkSourceURL(raw string, scope []string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("unsafe source URL: expected a clean HTTPS URL without credentials, query or fragment")
+	}
+	host := strings.ToLower(u.Hostname())
+	if !sourceHosts[host] {
+		return fmt.Errorf("source host %s is not an allowed code host", host)
+	}
+	normalized := strings.ToLower(strings.TrimSuffix(u.String(), "/"))
+	for _, rule := range scope {
+		if !strings.HasPrefix(rule, "source:") {
+			continue
+		}
+		allowed := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(rule, "source:"), "/"))
+		if normalized == allowed || strings.HasPrefix(normalized, allowed+"/") {
+			return nil
+		}
+	}
+	return fmt.Errorf("source URL out of scope: %s (allowed: %s)", normalized, strings.Join(scope, ", "))
 }
 
 func safetyForTask(kind string, argv []string, params map[string]string, scope, exclusions []string) error {
