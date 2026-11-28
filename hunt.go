@@ -66,6 +66,7 @@ type huntSurface struct {
 	URL       string         `json:"url,omitempty"`
 	Query     string         `json:"query,omitempty"`
 	BaseURL   string         `json:"baseUrl,omitempty"`
+	Scheme    string         `json:"-"`
 	Host      string         `json:"host,omitempty"`
 	LocalPath string         `json:"localPath,omitempty"`
 	Evidence  []huntEvidence `json:"evidence"`
@@ -358,8 +359,47 @@ func huntURLParts(raw string) (full, base, query, host string) {
 	return full, base, query, host
 }
 
-// huntRenderURL returns the query-bearing value used for {url}. huntRenderBase
-// deliberately drops the query: {base} is used for safe root/path probes.
+func huntTaskScheme(target string) string {
+	lower := strings.ToLower(strings.TrimSpace(target))
+	switch {
+	case strings.HasPrefix(lower, "https://"):
+		return "https"
+	case strings.HasPrefix(lower, "http://"):
+		return "http"
+	default:
+		return ""
+	}
+}
+
+// huntSurfaceScheme only uses a scheme from the task target or from evidence
+// tied to the same explicit host. It never invents a new host or trust domain.
+func huntSurfaceScheme(surface *huntSurface) string {
+	if surface == nil {
+		return ""
+	}
+	if surface.Scheme != "" {
+		return surface.Scheme
+	}
+	if surface.URL != "" {
+		if u, err := url.Parse(surface.URL); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
+			return u.Scheme
+		}
+	}
+	for _, evidence := range surface.Evidence {
+		for _, found := range huntURLRe.FindAllString(evidence.Detail, -1) {
+			u, err := url.Parse(found)
+			if err == nil && strings.EqualFold(u.Hostname(), surface.Host) &&
+				(u.Scheme == "https" || u.Scheme == "http") {
+				return u.Scheme
+			}
+		}
+	}
+	return ""
+}
+
+// huntRenderURL returns the query-bearing value used for {url}. A host-only
+// surface has no path, so {url} checks stay host-incapable; huntRenderBase
+// supplies the scheme-aware fallback and deliberately drops the query.
 func huntRenderURL(surface *huntSurface) string {
 	if surface == nil || surface.URL == "" {
 		return ""
@@ -374,7 +414,15 @@ func huntRenderBase(surface *huntSurface) string {
 	if surface == nil {
 		return ""
 	}
-	return surface.BaseURL
+	if surface.BaseURL != "" {
+		return surface.BaseURL
+	}
+	host := strings.ToLower(strings.TrimSpace(surface.Host))
+	scheme := huntSurfaceScheme(surface)
+	if host == "" || scheme == "" {
+		return ""
+	}
+	return scheme + "://" + host + "/"
 }
 
 func huntHasSourceRule(scope []string) bool {
@@ -481,7 +529,7 @@ func (idx *huntSurfaceIndex) add(task *Task, st *State, kind, raw, source, detai
 		surface = &huntSurface{
 			TaskID: task.ID, TaskTitle: task.Title, Kind: finalKind,
 			Value: raw, URL: full, Query: query, BaseURL: base, Host: host,
-			Evidence: []huntEvidence{},
+			Scheme: huntTaskScheme(task.Target), Evidence: []huntEvidence{},
 		}
 		// A source rule or HTTPS URL is not a local filesystem path. Only
 		// literal local values may fill a {path} placeholder.

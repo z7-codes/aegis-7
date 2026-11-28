@@ -512,3 +512,31 @@ func TestQueueHuntAdviceDoesNotConsumeUnrunCandidates(t *testing.T) {
 		t.Fatalf("executed candidate %s should be consumed", ids[0])
 	}
 }
+
+func TestHuntAdviceSupportsHostOnlySurfaces(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	task.Kind = "domain"
+	task.Target = "https://lab.example.test"
+	task.Scope = []string{"lab.example.test"}
+	task.Notes = append(task.Notes, Note{
+		ID: "note-graphql", Author: "operator", Kind: "research",
+		Body: "lab.example.test exposes /graphql for GraphQL queries", At: now(),
+	})
+
+	resp, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Candidates) == 0 {
+		t.Fatalf("domain task produced no candidate: %+v", resp)
+	}
+	found := false
+	for _, candidate := range resp.Candidates {
+		if candidate.Params["url"] == "https://lab.example.test/" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("host-only surface had no scheme-aware fallback: %+v", resp.Candidates)
+	}
+}
