@@ -619,7 +619,8 @@ const m3MaxRequests = 34
 
 func benchIsM3Class(class string) bool {
 	switch strings.ToLower(strings.TrimSpace(class)) {
-	case "sqli", "stored-xss", "reflected-xss", "xss", "ssrf", "lfi", "ssti", "chain":
+	case "sqli", "stored-xss", "reflected-xss", "xss", "ssrf", "lfi", "ssti", "chain",
+		"auth-bypass", "business-logic", "race", "cors-credentials", "graphql-field-authz", "open-redirect":
 		return true
 	default:
 		return false
@@ -750,6 +751,8 @@ func benchM3Observation(e benchscore.Expectation) (SurfaceObservation, bool) {
 					value = "readme.txt"
 				case "ssti":
 					value = "aegis-template"
+				case "open-redirect":
+					value = "https://aegis-attacker.example/phish"
 				default:
 					value = "aegis-seed"
 				}
@@ -789,6 +792,40 @@ func benchM3Observation(e benchscore.Expectation) (SurfaceObservation, bool) {
 		status = 201
 		if responseBody == "" {
 			responseBody = `{"status":"STORED"}`
+		}
+	case "auth-bypass":
+		if responseBody == "" {
+			responseBody = `{"error":"request failed"}`
+		}
+	case "business-logic":
+		if method != httpMethodPost || requestBody == "" {
+			return SurfaceObservation{}, false
+		}
+		if responseBody == "" {
+			responseBody = `{"status":"ok"}`
+		}
+	case "race":
+		if method != httpMethodPost {
+			return SurfaceObservation{}, false
+		}
+		if responseBody == "" {
+			responseBody = `{"marker":"accepted"}`
+		}
+	case "cors-credentials":
+		if responseBody == "" {
+			responseBody = `{"tenant":"alpha","email":"user@alpha.example"}`
+		}
+	case "graphql-field-authz":
+		if method != httpMethodPost || requestBody == "" {
+			return SurfaceObservation{}, false
+		}
+		if responseBody == "" {
+			responseBody = `{"data":{}}`
+		}
+	case "open-redirect":
+		status = 302
+		if responseBody == "" {
+			responseBody = ""
 		}
 	default:
 		return SurfaceObservation{}, false

@@ -28,12 +28,13 @@ import (
 // use Response as a full HTTP artifact; replay fills the same shape so the
 // oracle logic is identical in unit tests and in the benchmark.
 type M3Probe struct {
-	Label    string  `json:"label"`
-	Payload  string  `json:"payload,omitempty"`
-	Request  string  `json:"request,omitempty"`
-	Response string  `json:"response"`
-	Duration float64 `json:"duration_ms,omitempty"`
-	Status   int     `json:"status,omitempty"`
+	Label    string      `json:"label"`
+	Payload  string      `json:"payload,omitempty"`
+	Request  string      `json:"request,omitempty"`
+	Response string      `json:"response"`
+	Headers  http.Header `json:"headers,omitempty"`
+	Duration float64     `json:"duration_ms,omitempty"`
+	Status   int         `json:"status,omitempty"`
 }
 
 // M3Context carries per-run, non-secret state to M3 oracles. Probes are
@@ -55,6 +56,7 @@ type m3Response struct {
 	Body     string
 	Request  string
 	Response string
+	Headers  http.Header
 	Duration float64
 }
 
@@ -126,16 +128,54 @@ func m3Client(c *Case) (*http.Client, *Scope, bool) {
 	return c.Client, c.Scope, true
 }
 
+// m3ReplayOptions changes how a request is sent without changing where it may
+// go: every path keeps Case.Client, so the scope gate still owns the decision.
+type m3ReplayOptions struct {
+	Identity *Identity // nil uses the evidence-derived identity
+	NoFollow bool      // stop at the first response; used for redirect headers
+	NoPace   bool      // used only by the concurrent race oracle
+}
+
 // m3Replay is the only M3 request path. It applies the evidence-derived
 // identity, records a redacted request artifact, and never follows a target
 // outside the scope gate because client.Do owns that decision.
 func m3Replay(ctx context.Context, c *Case, method, rawURL, body string, headers map[string]string, label string) (m3Response, error) {
+	return m3ReplayWith(ctx, c, m3ReplayOptions{}, method, rawURL, body, headers, label)
+}
+
+// m3ReplayAs sends a request under an explicit identity. Auth-bypass oracles
+// use the anonymous identity to prove that a protected route opens without a
+// session.
+func m3ReplayAs(ctx context.Context, c *Case, id Identity, method, rawURL, body string, headers map[string]string, label string) (m3Response, error) {
+	return m3ReplayWith(ctx, c, m3ReplayOptions{Identity: &id}, method, rawURL, body, headers, label)
+}
+
+// m3ReplayNoFollow captures a 3xx response instead of following the Location
+// header. The client clone retains the scope-checking transport.
+func m3ReplayNoFollow(ctx context.Context, c *Case, method, rawURL, body string, headers map[string]string, label string) (m3Response, error) {
+	return m3ReplayWith(ctx, c, m3ReplayOptions{NoFollow: true}, method, rawURL, body, headers, label)
+}
+
+// m3ReplayConcurrent sends a request without the global pacing mutex so a
+// race probe can actually overlap. Only the race oracle uses it.
+func m3ReplayConcurrent(ctx context.Context, c *Case, method, rawURL, body string, headers map[string]string, label string) (m3Response, error) {
+	return m3ReplayWith(ctx, c, m3ReplayOptions{NoPace: true}, method, rawURL, body, headers, label)
+}
+
+func m3ReplayWith(ctx context.Context, c *Case, opts m3ReplayOptions, method, rawURL, body string, headers map[string]string, label string) (m3Response, error) {
 	client, _, ok := m3Client(c)
 	if !ok {
 		return m3Response{}, fmt.Errorf("m3: no scoped client for %s", label)
 	}
-	if err := m3Pace(ctx); err != nil {
-		return m3Response{}, err
+	if opts.NoFollow {
+		clone := *client
+		clone.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &clone
+	}
+	if !opts.NoPace {
+		if err := m3Pace(ctx); err != nil {
+			return m3Response{}, err
+		}
 	}
 	method = strings.ToUpper(strings.TrimSpace(method))
 	if method == "" {
@@ -150,6 +190,9 @@ func m3Replay(ctx context.Context, c *Case, method, rawURL, body string, headers
 		return m3Response{}, fmt.Errorf("m3: build %s: %w", label, err)
 	}
 	id := m3Identity(c)
+	if opts.Identity != nil {
+		id = *opts.Identity
+	}
 	for _, h := range id.Session {
 		value := resolveAuthzValue(h.Value)
 		if strings.TrimSpace(h.Name) != "" && value != "" {
@@ -176,16 +219,20 @@ func m3Replay(ctx context.Context, c *Case, method, rawURL, body string, headers
 	if err != nil {
 		return m3Response{Duration: duration, Request: requestArtifact}, fmt.Errorf("m3: read %s: %w", label, err)
 	}
-	responseArtifact := redactSecrets(fmt.Sprintf("HTTP/1.1 %d %s\n\n%s", resp.StatusCode, resp.Status, string(raw)))
+	responseArtifact := redactSecrets(fmt.Sprintf("HTTP/1.1 %d %s\n%s\n\n%s", resp.StatusCode, resp.Status, redactedHeaders(resp.Header), string(raw)))
 	probe := m3Response{
 		Status: resp.StatusCode, Body: string(raw),
-		Request: requestArtifact, Response: responseArtifact, Duration: duration,
+		Request: requestArtifact, Response: responseArtifact,
+		Headers: resp.Header.Clone(), Duration: duration,
 	}
 	return probe, nil
 }
 
 func m3Record(c *Case, label, payload string, r m3Response) M3Probe {
-	p := M3Probe{Label: label, Payload: payload, Request: r.Request, Response: r.Response, Duration: r.Duration, Status: r.Status}
+	p := M3Probe{
+		Label: label, Payload: payload, Request: r.Request, Response: r.Response,
+		Headers: r.Headers, Duration: r.Duration, Status: r.Status,
+	}
 	if c != nil && c.M3 != nil {
 		c.M3.Probes = append(c.M3.Probes, p)
 	}
@@ -304,6 +351,19 @@ func m3SetQuery(rawURL, name, value string) string {
 	}
 	q := u.Query()
 	q.Set(name, value)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// m3StripQuery removes one observed parameter so a baseline can be replayed
+// against the same route without the suspect value.
+func m3StripQuery(rawURL, name string) string {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return rawURL
+	}
+	q := u.Query()
+	q.Del(name)
 	u.RawQuery = q.Encode()
 	return u.String()
 }
@@ -560,4 +620,76 @@ func m3HasAny(body string, signatures []string) bool {
 		}
 	}
 	return false
+}
+
+// m3ProbeHeader reads a response header from a replay probe or from a raw
+// fixture artifact. Fixtures built before headers were captured still parse.
+func m3ProbeHeader(p M3Probe, name string) string {
+	if v := strings.TrimSpace(p.Headers.Get(name)); v != "" {
+		return v
+	}
+	for _, line := range strings.Split(p.Response, "\n") {
+		i := strings.Index(line, ":")
+		if i > 0 && strings.EqualFold(strings.TrimSpace(line[:i]), name) {
+			return strings.TrimSpace(line[i+1:])
+		}
+	}
+	return ""
+}
+
+// m3ObservedValue returns the first evidence-backed value for a named param,
+// optionally constrained to locations such as header, query or body.
+func m3ObservedValue(s Surface, name string, ins ...string) string {
+	for _, want := range ins {
+		for _, p := range s.Params {
+			if strings.EqualFold(p.Name, name) && strings.EqualFold(p.In, want) && strings.TrimSpace(p.Value) != "" {
+				return strings.TrimSpace(p.Value)
+			}
+		}
+	}
+	for _, p := range s.Params {
+		if strings.EqualFold(p.Name, name) && strings.TrimSpace(p.Value) != "" {
+			return strings.TrimSpace(p.Value)
+		}
+	}
+	return ""
+}
+
+// m3ObservedBody builds a JSON object from body/form params observed in the
+// surface map. Values are parsed as JSON when possible so negative numbers and
+// booleans keep their type; everything else stays a string.
+func m3ObservedBody(s Surface) (map[string]any, bool) {
+	out := map[string]any{}
+	found := false
+	for _, p := range s.Params {
+		if !strings.EqualFold(p.In, "body") && !strings.EqualFold(p.In, "form") {
+			continue
+		}
+		if strings.TrimSpace(p.Name) == "" {
+			continue
+		}
+		found = true
+		raw := strings.TrimSpace(p.Value)
+		var typed any
+		if json.Unmarshal([]byte(raw), &typed) == nil {
+			out[p.Name] = typed
+		} else {
+			out[p.Name] = raw
+		}
+	}
+	return out, found
+}
+
+func m3JSONBody(values map[string]any) string {
+	b, err := json.Marshal(values)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// m3NeedsReplay reports whether an oracle received only the synthetic fallback
+// probe and therefore must build its own evidence-backed request sequence.
+func m3NeedsReplay(c *Case) bool {
+	return c != nil && c.Client != nil && c.SurfaceMap != nil && len(m3Probes(c)) == 1
 }
