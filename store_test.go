@@ -122,6 +122,25 @@ func TestBuildArgsIdentifiedHEADDoesNotFetchBody(t *testing.T) {
 	}
 }
 
+func TestBuildArgsIdentifiedGETStatusDoesNotDisplayBody(t *testing.T) {
+	tool := &ToolDef{
+		Name: "http-get-status-identified", Binary: "curl",
+		ArgsTemplate: []string{"-sS", "-I", "-X", "GET", "--max-time", "20", "-A", "Intigriti-{username}", "-H", "X-Intigriti-Username: {username}", "{url}"},
+	}
+	params := map[string]string{"url": "https://www.reserveamerica.com/"}
+	if _, err := buildArgs(tool, params, &Task{}, Engagement{}); err == nil {
+		t.Fatal("GET-status tool must also require an engagement username")
+	}
+	args, err := buildArgs(tool, params, &Task{}, Engagement{Username: "z7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, " -I -X GET ") || strings.Contains(joined, " -i ") {
+		t.Fatalf("GET-status tool must request headers only: %q", joined)
+	}
+}
+
 func TestBuildArgsCustomHeaderSafety(t *testing.T) {
 	tool := &ToolDef{
 		Name: "http-get-identified-custom", Binary: "curl",

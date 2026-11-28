@@ -176,7 +176,8 @@ each call. The bpost preset locks scope to the single production asset
 The `http-get-identified` tool expands `{username}` into those headers. It refuses to
 propose anything until an engagement username is set. `http-head-identified` sends the
 same identification without downloading a response body, which is useful for checking
-authorization on potentially sensitive endpoints. `http-get-identified-custom` and
+authorization on potentially sensitive endpoints; `http-get-status-identified` does the
+same with a GET method for APIs that reject HEAD. `http-get-identified-custom` and
 `http-get-identified-custom2` add one or two validated headers (`Origin`, `X-API-Key`,
 `X-Requested-With`, etc.). `http-options-identified-preflight` sends a read-only OPTIONS
 preflight with three validated headers (`Origin`, `Access-Control-Request-Method`,
