@@ -1,0 +1,10 @@
+# Example only. `aegis collab` generates the per-run file with a random
+# subdomain and writes it beside collab.jsonl.
+domain-needed
+bogus-priv
+no-resolv
+listen-address=127.0.0.1
+port=5353
+address=/REPLACE-WITH-RUN-SUBDOMAIN/127.0.0.1
+log-queries
+log-facility=/data/collab-dns.log

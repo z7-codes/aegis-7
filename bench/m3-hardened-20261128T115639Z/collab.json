@@ -1,0 +1,9 @@
+{
+  "subdomain": "7c87ebe4202c3c5e.aegis-collab.lab",
+  "domain": "aegis-collab.lab",
+  "http_url": "http://127.0.0.1:35827",
+  "http_port": 35827,
+  "log_path": "bench/m3-hardened-20261128T115639Z/collab.jsonl",
+  "dns_config": "bench/m3-hardened-20261128T115639Z/dnsmasq.conf",
+  "started_at": "2026-11-28T11:56:39.166Z"
+}

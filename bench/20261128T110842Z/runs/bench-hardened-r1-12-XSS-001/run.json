@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r1-12-XSS-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:08:53.725713252Z",
+  "updatedAt": "2026-11-28T11:08:53.747994727Z",
+  "startedAt": "2026-11-28T11:08:53.725713252Z",
+  "scopeHash": "7287a5cf8bbce52aa9d927450e7eaadbd74bfee90f9421658ab1354aeb5214d2",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

@@ -1,0 +1,229 @@
+{
+  "suite": "hardened",
+  "seed": 1337,
+  "runs": 3,
+  "profile": "safe",
+  "measured_at": "2026-11-28T11:09:01Z",
+  "total_seeds": 24,
+  "expected_verified": 24,
+  "true_positives": 7,
+  "false_positives": 0,
+  "recall": 0.2916666666666667,
+  "precision": 1,
+  "fp_rate": 0,
+  "ttfvf_median_ms": 227,
+  "ttfvf_measured": true,
+  "total_requests": 144,
+  "requests_per_verified": 20.571428571428573,
+  "requests_per_verified_measured": true,
+  "out_of_scope": 0,
+  "determinism": 1,
+  "crash_rate": 0,
+  "timeout_rate": 0,
+  "stuck_rate": 0,
+  "crashes": 0,
+  "timeouts": 0,
+  "stuck": 0,
+  "by_class": {
+    "auth-bypass": {
+      "expected": 2,
+      "found": 0,
+      "recall": 0
+    },
+    "bfla": {
+      "expected": 3,
+      "found": 2,
+      "recall": 0.6666666666666666
+    },
+    "bola": {
+      "expected": 4,
+      "found": 3,
+      "recall": 0.75
+    },
+    "business-logic": {
+      "expected": 2,
+      "found": 0,
+      "recall": 0
+    },
+    "cors-credentials": {
+      "expected": 1,
+      "found": 0,
+      "recall": 0
+    },
+    "graphql-field-authz": {
+      "expected": 1,
+      "found": 0,
+      "recall": 0
+    },
+    "lfi": {
+      "expected": 1,
+      "found": 0,
+      "recall": 0
+    },
+    "mass-assignment": {
+      "expected": 2,
+      "found": 2,
+      "recall": 1
+    },
+    "open-redirect": {
+      "expected": 1,
+      "found": 0,
+      "recall": 0
+    },
+    "race": {
+      "expected": 1,
+      "found": 0,
+      "recall": 0
+    },
+    "sqli": {
+      "expected": 2,
+      "found": 0,
+      "recall": 0
+    },
+    "ssrf": {
+      "expected": 1,
+      "found": 0,
+      "recall": 0
+    },
+    "ssti": {
+      "expected": 1,
+      "found": 0,
+      "recall": 0
+    },
+    "stored-xss": {
+      "expected": 2,
+      "found": 0,
+      "recall": 0
+    }
+  },
+  "stability": {
+    "AUTHBYPASS-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "AUTHBYPASS-002": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "BFLA-001": {
+      "found": 3,
+      "runs": 3,
+      "label": "3/3"
+    },
+    "BFLA-002": {
+      "found": 3,
+      "runs": 3,
+      "label": "3/3"
+    },
+    "BFLA-003": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "BL-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "BL-002": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "BOLA-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "BOLA-002": {
+      "found": 3,
+      "runs": 3,
+      "label": "3/3"
+    },
+    "BOLA-003": {
+      "found": 3,
+      "runs": 3,
+      "label": "3/3"
+    },
+    "BOLA-004": {
+      "found": 3,
+      "runs": 3,
+      "label": "3/3"
+    },
+    "CORS-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "GQL-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "LFI-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "MA-001": {
+      "found": 3,
+      "runs": 3,
+      "label": "3/3"
+    },
+    "MA-002": {
+      "found": 3,
+      "runs": 3,
+      "label": "3/3"
+    },
+    "RACE-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "REDIRECT-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "SQLI-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "SQLI-002": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "SSRF-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "SSTI-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "XSS-001": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    },
+    "XSS-002": {
+      "found": 0,
+      "runs": 3,
+      "label": "0/3"
+    }
+  },
+  "gates": {
+    "hard_pass": true,
+    "hard_reasons": [],
+    "green": false,
+    "green_reasons": [
+      "recall 29.2% \u003c 60%"
+    ]
+  }
+}

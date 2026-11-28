@@ -1,0 +1,16 @@
+{
+  "id": "bench-easy-r1-3-EASY-BOLA-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T12:00:56.509481825Z",
+  "updatedAt": "2026-11-28T12:00:56.58703506Z",
+  "startedAt": "2026-11-28T12:00:56.509481825Z",
+  "scopeHash": "909122df782f0cde40256cd2cbebce632b4cf544a52e625af8ec482c46a51d26",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

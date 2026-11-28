@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r1-11-AUTHBYPASS-002",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:53:16.506533404Z",
+  "updatedAt": "2026-11-28T11:53:16.535835339Z",
+  "startedAt": "2026-11-28T11:53:16.506533404Z",
+  "scopeHash": "c7e91883c1e80e0a0f678dc894375235b523af2dc62052a0f4d70ffb03606ffe",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

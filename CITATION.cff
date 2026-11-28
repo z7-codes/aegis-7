@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+title: AEGIS-7
+message: If you use this in published work, cite it as below.
+type: software
+authors:
+  - alias: z7-codes
+    name: Z7
+repository-code: https://github.com/z7-codes/aegis-7
+license: MIT
+abstract: Self-hosted penetration testing operator console.

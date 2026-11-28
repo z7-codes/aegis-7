@@ -1,0 +1,85 @@
+{
+  "index": 3,
+  "seed": 1337,
+  "suite": "easy",
+  "profile": "safe",
+  "started_at": "2026-11-28T12:09:19.348921699Z",
+  "finished_at": "2026-11-28T12:09:19.46804485Z",
+  "seeds": [
+    {
+      "id": "EASY-SQLI-001",
+      "found": false,
+      "verdict": "MISS",
+      "confidence": 0,
+      "requests_used": 0,
+      "ttff_ms": 0,
+      "oracle_id": "oracle-sqli",
+      "run_id": "bench-easy-r3-2-EASY-SQLI-001",
+      "reason": "no provisioned identities; recorded as miss"
+    },
+    {
+      "id": "EASY-AUTH-001",
+      "found": false,
+      "verdict": "MISS",
+      "confidence": 0,
+      "requests_used": 0,
+      "ttff_ms": 0,
+      "oracle_id": "oracle-auth-bypass",
+      "run_id": "bench-easy-r3-5-EASY-AUTH-001",
+      "reason": "out of M2 authz family; recorded as miss"
+    },
+    {
+      "id": "EASY-BOLA-001",
+      "found": false,
+      "verdict": "MISS",
+      "confidence": 0,
+      "requests_used": 0,
+      "ttff_ms": 0,
+      "oracle_id": "oracle-bola",
+      "run_id": "bench-easy-r3-3-EASY-BOLA-001",
+      "reason": "out of M2 authz family; recorded as miss"
+    },
+    {
+      "id": "EASY-MA-001",
+      "found": false,
+      "verdict": "MISS",
+      "confidence": 0,
+      "requests_used": 0,
+      "ttff_ms": 0,
+      "oracle_id": "oracle-mass-assignment",
+      "run_id": "bench-easy-r3-4-EASY-MA-001",
+      "reason": "out of M2 authz family; recorded as miss"
+    },
+    {
+      "id": "EASY-SSRF-001",
+      "found": false,
+      "verdict": "MISS",
+      "confidence": 0,
+      "requests_used": 0,
+      "ttff_ms": 0,
+      "oracle_id": "oracle-ssrf",
+      "run_id": "bench-easy-r3-6-EASY-SSRF-001",
+      "reason": "no provisioned identities; recorded as miss"
+    },
+    {
+      "id": "EASY-XSS-001",
+      "found": false,
+      "verdict": "MISS",
+      "confidence": 0,
+      "requests_used": 0,
+      "ttff_ms": 0,
+      "oracle_id": "oracle-xss",
+      "run_id": "bench-easy-r3-1-EASY-XSS-001",
+      "reason": "no evidence-backed M3 surface in manifest; recorded as miss"
+    }
+  ],
+  "out_of_scope": 0,
+  "crashes": 0,
+  "timeouts": 0,
+  "stuck": 0,
+  "health": {
+    "crapi-web": "200",
+    "dvwa": "200",
+    "juice-shop": "200"
+  }
+}

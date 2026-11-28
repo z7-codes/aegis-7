@@ -48,6 +48,13 @@ var sourceRepoPathRe = regexp.MustCompile(`^[A-Za-z0-9_.][A-Za-z0-9_./-]{0,255}$
 // validateHeader keeps custom curl headers safe: no CRLF injection, no curl
 // file-expansion, and no host/proxy override that could redirect the request.
 func validateHeader(v string) error {
+	return validateHeaderWithOptions(v, false)
+}
+
+// validateHeaderWithOptions allows a Host header only when the owning check
+// explicitly opts in with allowHostHeader: true. Proxy-Authorization stays
+// blocked unconditionally.
+func validateHeaderWithOptions(v string, allowHost bool) error {
 	if strings.ContainsAny(v, "\r\n\x00") {
 		return errors.New("header contains control characters")
 	}
@@ -59,7 +66,11 @@ func validateHeader(v string) error {
 	if !headerNameRe.MatchString(name) {
 		return fmt.Errorf("invalid header name %q", name)
 	}
-	if strings.EqualFold(name, "Host") || strings.EqualFold(name, "Proxy-Authorization") {
+	if strings.EqualFold(name, "Host") {
+		if !allowHost {
+			return fmt.Errorf("header %s is not allowed", name)
+		}
+	} else if strings.EqualFold(name, "Proxy-Authorization") {
 		return fmt.Errorf("header %s is not allowed", name)
 	}
 	if strings.HasPrefix(value, "@") {
@@ -87,7 +98,8 @@ func buildArgs(t *ToolDef, params map[string]string, task *Task, eng Engagement)
 				v = eng.Program
 			case "header", "header1", "header2", "header3":
 				v = params[key]
-				if err := validateHeader(v); err != nil {
+				allowHost := strings.EqualFold(strings.TrimSpace(params["allowHostHeader"]), "true")
+				if err := validateHeaderWithOptions(v, allowHost); err != nil {
 					return nil, fmt.Errorf("unsafe header for tool %s: %v", t.Name, err)
 				}
 			case "body", "data", "data1", "data2", "data3":

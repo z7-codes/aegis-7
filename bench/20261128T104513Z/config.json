@@ -1,0 +1,21 @@
+{
+  "suite": "easy",
+  "runs": 3,
+  "seed": 1337,
+  "profile": "safe",
+  "out_dir": "bench/20261128T104513Z",
+  "compose_file": "lab/docker-compose.yml",
+  "no_boot": false,
+  "keep_up": false,
+  "health_timeout": 180000000000,
+  "max_requests": 1000,
+  "services": [
+    "juice-shop",
+    "dvwa",
+    "crapi-web"
+  ],
+  "manifests": [
+    "lab/easy-seeds.json"
+  ],
+  "offline": true
+}

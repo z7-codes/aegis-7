@@ -1,0 +1,309 @@
+name: aegis7-lab
+
+services:
+  juice-shop:
+    image: bkimminich/juice-shop:v15.3.0
+    container_name: aegis7-lab-juice-shop
+    ports:
+      - "127.0.0.1:3000:3000"
+    networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  postgresdb:
+    image: postgres:14.12-alpine
+    container_name: aegis7-lab-postgres
+    command: ["postgres", "-c", "max_connections=500"]
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: crapisecretpassword
+      POSTGRES_DB: crapi
+    networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - crapi-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d crapi"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  mongodb:
+    image: mongo:4.4.29
+    container_name: aegis7-lab-mongo
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: admin
+      MONGO_INITDB_ROOT_PASSWORD: crapisecretpassword
+    networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - crapi-mongo:/data/db
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'db.runCommand(\"ping\").ok' | mongo mongodb:27017/test --quiet | grep -q 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  mailhog:
+    image: crapi/mailhog@sha256:015c23f79d40c9dc1800cd0a458503b89aeda3b585a12c37d53829d6c7d61fdd
+    container_name: aegis7-lab-mailhog
+    user: root
+    environment:
+      MH_MONGO_URI: admin:crapisecretpassword@mongodb:27017
+      MH_STORAGE: mongodb
+    ports:
+      - "127.0.0.1:8025:8025"
+    networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "8025"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  crapi-identity:
+    image: crapi/crapi-identity@sha256:2311f12f2a4d0e8459ae34958b3aae4364e16a69ce7f68fc5701a2606103e499
+    container_name: aegis7-lab-crapi-identity
+    volumes:
+      - ./keys:/keys
+    environment:
+      DB_NAME: crapi
+      DB_USER: admin
+      DB_PASSWORD: crapisecretpassword
+      DB_HOST: postgresdb
+      DB_PORT: 5432
+      SERVER_PORT: 8080
+      ENABLE_SHELL_INJECTION: "false"
+      ENABLE_LOG4J: "false"
+      JWT_SECRET: crapi
+      JWT_EXPIRATION: 604800000
+      MAILHOG_HOST: mailhog
+      MAILHOG_PORT: 1025
+      MAILHOG_DOMAIN: example.com
+      SMTP_HOST: smtp.example.com
+      SMTP_PORT: 587
+      SMTP_EMAIL: user@example.com
+      SMTP_PASS: xxxxxxxxxxxxxx
+      SMTP_FROM: no-reply@example.com
+      SMTP_AUTH: "true"
+      SMTP_STARTTLS: "true"
+      API_GATEWAY_URL: https://api.mypremiumdealership.com
+      TLS_ENABLED: "false"
+    networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgresdb:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "/app/health.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+
+  crapi-community:
+    image: crapi/crapi-community@sha256:e5defa174e410bb615c14f257d52066d0534b87c4f4e25a93e4a12a0aea99323
+    container_name: aegis7-lab-crapi-community
+    environment:
+      IDENTITY_SERVICE: crapi-identity:8080
+      DB_NAME: crapi
+      DB_USER: admin
+      DB_PASSWORD: crapisecretpassword
+      DB_HOST: postgresdb
+      DB_PORT: 5432
+      SERVER_PORT: 8087
+      MONGO_DB_HOST: mongodb
+      MONGO_DB_PORT: 27017
+      MONGO_DB_USER: admin
+      MONGO_DB_PASSWORD: crapisecretpassword
+      MONGO_DB_NAME: crapi
+      TLS_ENABLED: "false"
+    networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgresdb:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      crapi-identity:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "/app/health.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+
+  crapi-workshop:
+    image: crapi/crapi-workshop@sha256:ab904182110a1ab11cef43cfd86c898c1139ebb08181ba7775dbcff8db2ea8cf
+    container_name: aegis7-lab-crapi-workshop
+    environment:
+      IDENTITY_SERVICE: crapi-identity:8080
+      DB_NAME: crapi
+      DB_USER: admin
+      DB_PASSWORD: crapisecretpassword
+      DB_HOST: postgresdb
+      DB_PORT: 5432
+      SERVER_PORT: 8000
+      MONGO_DB_HOST: mongodb
+      MONGO_DB_PORT: 27017
+      MONGO_DB_USER: admin
+      MONGO_DB_PASSWORD: crapisecretpassword
+      MONGO_DB_NAME: crapi
+      SECRET_KEY: crapi
+      API_GATEWAY_URL: https://api.mypremiumdealership.com
+      TLS_ENABLED: "false"
+    networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgresdb:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+      crapi-identity:
+        condition: service_healthy
+      crapi-community:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "/app/health.sh"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+
+  crapi-web:
+    image: crapi/crapi-web@sha256:b14b5964af336d200449e28ffac9371e8929d4450f1e53e2787b4401adc31695
+    container_name: aegis7-lab-crapi-web
+    ports:
+      - "127.0.0.1:8888:80"
+      - "127.0.0.1:8443:443"
+    environment:
+      COMMUNITY_SERVICE: crapi-community:8087
+      IDENTITY_SERVICE: crapi-identity:8080
+      WORKSHOP_SERVICE: crapi-workshop:8000
+      # The pinned nginx template renders these upstreams unconditionally.
+      CHATBOT_SERVICE: crapi-community:8087
+      MAILHOG_WEB_SERVICE: mailhog:8025
+      TLS_ENABLED: "false"
+    networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      crapi-community:
+        condition: service_healthy
+      crapi-identity:
+        condition: service_healthy
+      crapi-workshop:
+        condition: service_healthy
+      mailhog:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/health >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+
+  premium-gateway:
+    image: crapi/gateway-service@sha256:a8bfccc484e77d6ff7e729a1b58f4e3745fc266397d6bea37961f0ef44086217
+    container_name: aegis7-lab-premium-gateway
+    networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "echo -n 'GET / HTTP/1.1\\n\\n' > /dev/tcp/127.0.0.1/443"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+
+  dvwa:
+    image: vulnerables/web-dvwa:1.9
+    container_name: aegis7-lab-dvwa
+    ports:
+      - "127.0.0.1:8081:80"
+    networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  hardened:
+    build: ./hardened
+    image: aegis7-lab/hardened:m1.5
+    container_name: aegis7-lab-hardened
+    ports:
+      - "127.0.0.1:8082:8080"
+    environment:
+      # Fixed, lab-only callback target. The engine supplies the per-run token
+      # in the URL parameter; the lab never dials an arbitrary supplied URL.
+      AEGIS_COLLAB_CALLBACK: "http://collab.aegis-collab.lab:8083"
+    depends_on:
+      collab:
+        condition: service_started
+    networks: [lab_net]
+    dns: [172.28.0.53]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/healthz || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  collab:
+    # DNS-only lab resolver. The HTTP collaborator runs on the host and is
+    # reached through the compose host gateway.
+    build:
+      context: collab
+      dockerfile: Dockerfile
+    image: aegis7-lab/collab:m3.5
+    container_name: aegis7-lab-collab
+    networks:
+      lab_net:
+        ipv4_address: 172.28.0.53
+    restart: unless-stopped
+
+networks:
+  lab_net:
+    # Dedicated lab bridge with outbound NAT disabled. Published ports still
+    # bind only to 127.0.0.1, so the targets are reachable from this host only.
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+    internal: false
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16
+          gateway: 172.28.0.1
+
+volumes:
+  crapi-postgres:
+  crapi-mongo:

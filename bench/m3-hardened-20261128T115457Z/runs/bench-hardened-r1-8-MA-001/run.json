@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r1-8-MA-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:55:09.331087841Z",
+  "updatedAt": "2026-11-28T11:55:09.346330702Z",
+  "startedAt": "2026-11-28T11:55:09.331087841Z",
+  "scopeHash": "9b79d601844868ebed42c190fc048eb6fa2ddbd5a12b6ca125b41936abf2b4f5",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

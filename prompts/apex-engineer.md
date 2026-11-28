@@ -15,6 +15,8 @@ Turn Aegis-7 from an approval-gated operator console into the **most effective a
 - speed-to-first-valid-finding
 - report quality
 
+**Autonomy gate.** The engine is autonomous by design, but production targets stay human-in-the-loop (HITL) by default: no request leaves the process without the existing approval gate, and `--autopilot` is an explicit opt-in for a separately authorised engagement. State-changing classes remain lab-only in M1 and are never enabled by this milestone.
+
 **Non-negotiable:** every finding Aegis emits must be something a human triager accepts without re-testing. If Aegis can't prove it, it doesn't report it.
 
 ## 2. HARD RULES (violating any = build is rejected)
@@ -98,7 +100,7 @@ Each module = `detect → exploit → oracle → evidence`. No module ships with
   "title": "IDOR on GET /api/v2/invoices/{id}",
   "class": "idor",
   "cwe": "CWE-639",
-  "cvss": {"score": 7.5, "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N"},
+  "cvss": {"score": 7.1, "vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:L/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N"},
   "severity": "high",
   "confidence": 0.96,
   "scope_ok": true,
@@ -129,7 +131,7 @@ aegis lab --suite juice-shop,crAPI     # self-test against local labs
 ## 9. BRANDING
 - Single source of truth: `brand.json`. UI, CLI help, logs, headers (`X-Powered-By: Aegis-7`), reports, Docker labels, error strings all read from it.
 - User-visible vocabulary is Aegis-native: `AegisRecon`, `AegisSurface`, `AegisOracle`, `AegisChain`, `AegisReport`, "Aegis Engine", "Aegis Score".
-- Upstream CLI engines (subfinder, httpx, nuclei…) stay visible only as "engines", never as product names. Other AI pentesters are never mentioned in UI or docs.
+- Upstream CLI engines (subfinder, httpx, nuclei…) stay visible only as "engines", never as product names. Competitor names may appear once in this design document for context; they are never used in UI, reports, logs, headers, or other user-visible strings.
 - Visual identity: dark graphite `#0B0F14`, accent `#00E5A0`, mono type, sharp 2px corners, terminal-grade density, zero emoji, zero marketing fluff. Logo = shield + circuit glyph, `static/brand/aegis-7.svg`.
 - `NOTICE` file: MIT kept, upstream attributions listed, product identity 100% Aegis.
 

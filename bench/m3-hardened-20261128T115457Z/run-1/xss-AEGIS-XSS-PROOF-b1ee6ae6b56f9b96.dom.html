@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body>
+<div id="proof">AEGIS-XSS-CONFIRMED:AEGIS-XSS-PROOF-b1ee6ae6b56f9b96</div><div id="sink"><div><img src="x" onerror="window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-b1ee6ae6b56f9b96'}))"></div><div>dcb89a6c-bf6e-4926c-a9cb0-d5a121a0fff0</div><div>3d574e21-0bd9-4e731-a8776-c5e6bb66314d</div><div>aegis-seed</div></div>
+<script>
+const proof = document.getElementById('proof');
+window.addEventListener('aegis-xss', function (e) { proof.textContent = 'AEGIS-XSS-CONFIRMED:' + e.detail; });
+const values = ["\u003cimg src=x onerror=\"window.dispatchEvent(new CustomEvent('aegis-xss',{detail:'AEGIS-XSS-PROOF-b1ee6ae6b56f9b96'}))\"\u003e","dcb89a6c-bf6e-4926c-a9cb0-d5a121a0fff0","3d574e21-0bd9-4e731-a8776-c5e6bb66314d","aegis-seed"];
+function walk(v, out) {
+  if (typeof v === 'string') { out.push(v); return; }
+  if (Array.isArray(v)) { for (const x of v) walk(x, out); return; }
+  if (v && typeof v === 'object') { for (const k of Object.keys(v)) walk(v[k], out); }
+}
+const found = [];
+walk(values, found);
+for (const value of found) {
+  const node = document.createElement('div');
+  node.innerHTML = value;
+  document.getElementById('sink').appendChild(node);
+}
+</script></body></html>

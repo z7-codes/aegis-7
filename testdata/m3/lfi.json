@@ -1,0 +1,100 @@
+{
+  "family": "lfi",
+  "cases": [
+    {
+      "name": "passwd-marker-selftest-only",
+      "expect": "SUSPECTED",
+      "token": "aegis-oob-lfi-selftest-fixture",
+      "collab_hits": [
+        {
+          "kind": "selftest",
+          "path": "/selftest/aegis-oob-lfi-selftest-fixture",
+          "source_ip": "127.0.0.1",
+          "remote_addr": "127.0.0.1:41234"
+        }
+      ],
+      "probes": [
+        {
+          "label": "baseline",
+          "response": "HTTP/1.1 200 OK\n\n{\"body\":\"hardened lab in-memory file\"}",
+          "status": 200
+        },
+        {
+          "label": "traversal-1",
+          "payload": "../../etc/passwd",
+          "response": "HTTP/1.1 200 OK\n\n{\"marker\":\"LFI-CONFIRMED\",\"body\":\"root:x:0:0:root:/root:/bin/sh\"}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "wrapper-marker-target-hit",
+      "expect": "VERIFIED",
+      "token": "aegis-oob-lfi-target-fixture",
+      "collab_hits": [
+        {
+          "kind": "target",
+          "path": "/oob/aegis-oob-lfi-target-fixture",
+          "source_ip": "172.28.0.9",
+          "remote_addr": "172.28.0.9:41235"
+        }
+      ],
+      "probes": [
+        {
+          "label": "baseline",
+          "response": "HTTP/1.1 200 OK\n\n{\"body\":\"public\"}",
+          "status": 200
+        },
+        {
+          "label": "collab-oob",
+          "payload": "http://fixture.aegis-collab.lab:8083/oob/aegis-oob-lfi-target-fixture",
+          "response": "HTTP/1.1 204 No Content\n\n",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "name": "traversal-target-hit",
+      "expect": "VERIFIED",
+      "token": "aegis-oob-lfi-traversal-target-fixture",
+      "collab_hits": [
+        {
+          "kind": "target",
+          "path": "/oob/aegis-oob-lfi-traversal-target-fixture",
+          "source_ip": "172.28.0.10",
+          "remote_addr": "172.28.0.10:41236"
+        }
+      ],
+      "probes": [
+        {
+          "label": "baseline",
+          "response": "HTTP/1.1 200 OK\n\n{\"body\":\"public\"}",
+          "status": 200
+        },
+        {
+          "label": "collab-oob",
+          "payload": "http://fixture.aegis-collab.lab:8083/oob/aegis-oob-lfi-traversal-target-fixture",
+          "response": "HTTP/1.1 204 No Content\n\n",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "name": "generic-404-noise",
+      "expect": "REJECTED",
+      "probes": [
+        {
+          "label": "baseline",
+          "response": "HTTP/1.1 200 OK\n\n{\"body\":\"public\"}",
+          "status": 200
+        },
+        {
+          "label": "traversal-1",
+          "payload": "../../etc/passwd",
+          "response": "HTTP/1.1 404 Not Found\n\n{\"error\":\"not found\"}",
+          "status": 404
+        }
+      ]
+    }
+  ]
+}

@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 //go:embed playbooks/attack-patterns.json
@@ -20,13 +21,14 @@ var defaultPlaybooksJSON []byte
 // HuntPatternCheck is a narrow, human-reviewed test idea. It never executes by
 // itself: the operator must queue it through the regular approval gate.
 type HuntPatternCheck struct {
-	ID        string            `json:"id"`
-	Tool      string            `json:"tool"`
-	Params    map[string]string `json:"params"`
-	Rationale string            `json:"rationale"`
-	Expected  string            `json:"expected"`
-	Requires  string            `json:"requires,omitempty"`
-	Score     int               `json:"score,omitempty"`
+	ID              string            `json:"id"`
+	Tool            string            `json:"tool"`
+	Params          map[string]string `json:"params"`
+	Rationale       string            `json:"rationale"`
+	Expected        string            `json:"expected"`
+	Requires        string            `json:"requires,omitempty"`
+	Score           int               `json:"score,omitempty"`
+	AllowHostHeader bool              `json:"allowHostHeader,omitempty"`
 }
 
 type HuntPattern struct {
@@ -63,7 +65,9 @@ type huntSurface struct {
 	Kind      string         `json:"kind"`
 	Value     string         `json:"value"`
 	URL       string         `json:"url,omitempty"`
+	Query     string         `json:"query,omitempty"`
 	BaseURL   string         `json:"baseUrl,omitempty"`
+	Scheme    string         `json:"-"`
 	Host      string         `json:"host,omitempty"`
 	LocalPath string         `json:"localPath,omitempty"`
 	Evidence  []huntEvidence `json:"evidence"`
@@ -87,6 +91,17 @@ type HuntPatternMatch struct {
 	Surfaces       []string `json:"surfaces"`
 }
 
+// HuntHypothesis is an evidence-derived authz lead. It never authorizes a
+// request; it only annotates and ranks human-reviewed advice.
+type HuntHypothesis struct {
+	ID           string  `json:"id"`
+	Surface      string  `json:"surface"`
+	OracleID     string  `json:"oracle_id"`
+	Identity     string  `json:"identity"`
+	SurfaceScore float64 `json:"surface_score"`
+	Reason       string  `json:"reason,omitempty"`
+}
+
 type HuntAdvice struct {
 	ID           string            `json:"id"`
 	TaskID       string            `json:"taskId"`
@@ -103,6 +118,9 @@ type HuntAdvice struct {
 	Requires     string            `json:"requires,omitempty"`
 	Evidence     []huntEvidence    `json:"evidence"`
 	Hints        []string          `json:"hints,omitempty"`
+	OracleID     string            `json:"oracle_id,omitempty"`
+	Identity     string            `json:"identity,omitempty"`
+	SurfaceScore float64           `json:"surface_score,omitempty"`
 	Score        int               `json:"score"`
 }
 
@@ -110,12 +128,17 @@ type HuntAdviceResponse struct {
 	TaskID             string             `json:"taskId,omitempty"`
 	EvidenceReviewed   HuntEvidenceCounts `json:"evidenceReviewed"`
 	Patterns           []HuntPatternMatch `json:"patterns"`
+	Hypotheses         []HuntHypothesis   `json:"hypotheses"`
 	Recommendation     *HuntAdvice        `json:"recommendation"`
 	Candidates         []HuntAdvice       `json:"candidates"`
 	SkippedDuplicate   int                `json:"skippedDuplicate"`
 	SkippedUnsafe      int                `json:"skippedUnsafe"`
 	SkippedMissingTool int                `json:"skippedMissingTool"`
 	SkippedNoRationale int                `json:"skippedNoRationale"`
+	SkippedNoUsername  int                `json:"skippedNoUsername"`
+	SkippedNoAssertion int                `json:"skippedNoAssertion"`
+	SkippedSurfaceCap  int                `json:"skippedSurfaceCap"`
+	SkippedBudget      int                `json:"skippedBudget"`
 	Note               string             `json:"note"`
 }
 
@@ -153,6 +176,141 @@ func huntSurfaceHints(surface *huntSurface) (int, []string) {
 	return bonus, hints
 }
 
+// huntAuthzHypotheses builds M2 authz leads from the same evidence collector
+// used by /api/hunt/advice. It performs no network I/O and never crawls.
+func huntAuthzHypotheses(st *State, taskID string) ([]HuntHypothesis, map[string]HuntHypothesis) {
+	observations := []SurfaceObservation{}
+	for _, task := range st.Tasks {
+		if taskID != "" && task.ID != taskID {
+			continue
+		}
+		for _, call := range task.ToolCalls {
+			if strings.TrimSpace(call.Result) == "" {
+				continue
+			}
+			observations = append(observations, SurfaceObservation{
+				ID: call.ID, Source: "tool:" + call.Tool, Text: call.Result,
+			})
+		}
+		for _, note := range task.Notes {
+			if strings.TrimSpace(note.Body) == "" {
+				continue
+			}
+			observations = append(observations, SurfaceObservation{
+				ID: note.ID, Source: "note:" + note.Author, Text: note.Body,
+			})
+		}
+	}
+	for _, entry := range st.Traffic {
+		if taskID != "" && entry.TaskID != "" && entry.TaskID != taskID {
+			continue
+		}
+		observations = append(observations, SurfaceObservation{
+			ID: entry.ID, Source: "traffic", Method: entry.Method, URL: entry.URL,
+			Status: entry.Status, RequestBody: entry.RequestBody,
+			ResponseBody: entry.ResponseBody,
+		})
+	}
+
+	hypotheses := []HuntHypothesis{}
+	byKey := map[string]HuntHypothesis{}
+	for _, surface := range BuildSurfaceMap(observations) {
+		hypothesis := huntHypothesisForSurface(surface)
+		if hypothesis.ID == "" {
+			continue
+		}
+		hypotheses = append(hypotheses, hypothesis)
+		for _, key := range huntHypothesisKeys(surface) {
+			existing, ok := byKey[key]
+			if !ok || hypothesis.SurfaceScore > existing.SurfaceScore {
+				byKey[key] = hypothesis
+			}
+		}
+	}
+	return hypotheses, byKey
+}
+
+func huntHypothesisForSurface(surface Surface) HuntHypothesis {
+	oracleID := ""
+	identity := "A"
+	switch surface.Class {
+	case SurfaceClassObject:
+		oracleID = "oracle-ownership"
+		if len(surface.Refs) > 0 && strings.TrimSpace(surface.Refs[0].Owner) != "" {
+			identity = surface.Refs[0].Owner
+		}
+	case SurfaceClassAdmin, SurfaceClassDebug:
+		oracleID = "oracle-func-authz"
+		identity = "admin"
+	case SurfaceClassGraphQL:
+		oracleID = "oracle-massassign"
+	default:
+		if surface.CanStateChange() {
+			for _, param := range surface.Params {
+				if privilegedParamRE.MatchString(param.Name) {
+					oracleID = "oracle-massassign"
+					break
+				}
+			}
+		}
+	}
+	if oracleID == "" || surface.Score < 0.15 || surface.URL == "" {
+		return HuntHypothesis{}
+	}
+	sum := sha256.Sum256([]byte(surface.Method + "|" + canonicalSurfaceURL(surface.URL) + "|" + oracleID))
+	reasons := append([]string{}, surface.Reasons...)
+	if len(reasons) > 3 {
+		reasons = reasons[:3]
+	}
+	return HuntHypothesis{
+		ID:           hex.EncodeToString(sum[:])[:12],
+		Surface:      surface.URL,
+		OracleID:     oracleID,
+		Identity:     identity,
+		SurfaceScore: surface.Score,
+		Reason:       strings.Join(reasons, "; "),
+	}
+}
+
+func huntHypothesisKeys(surface Surface) []string {
+	keys := []string{surface.URL, canonicalSurfaceURL(surface.URL)}
+	if u, err := url.Parse(surface.URL); err == nil {
+		keys = append(keys, u.Path, u.Scheme+"://"+u.Host+u.Path)
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, key := range keys {
+		key = strings.TrimSpace(key)
+		if key == "" || key == "/" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, key)
+	}
+	return out
+}
+
+func huntMatchHypothesis(surface *huntSurface, byKey map[string]HuntHypothesis) (HuntHypothesis, bool) {
+	for _, key := range []string{surface.URL, surface.Value, surface.BaseURL} {
+		if hypothesis, ok := byKey[strings.TrimSpace(key)]; ok {
+			return hypothesis, true
+		}
+	}
+	keys := make([]string, 0, len(byKey))
+	for key := range byKey {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		hypothesis := byKey[key]
+		if strings.Contains(strings.ToLower(surface.Text), strings.ToLower(hypothesis.Surface)) ||
+			strings.Contains(strings.ToLower(surface.URL), strings.ToLower(key)) {
+			return hypothesis, true
+		}
+	}
+	return HuntHypothesis{}, false
+}
+
 var huntURLRe = regexp.MustCompile(`https?://[^\s<>"'\\)]+`)
 
 func huntExtractURLs(text string) []string {
@@ -169,27 +327,29 @@ func huntExtractURLs(text string) []string {
 	return out
 }
 
-// huntURLParts normalizes a URL without inventing hosts or keeping query
-// strings that might carry secrets. Wildcards are never expanded here.
-func huntURLParts(raw string) (full, base, host string) {
+// huntURLParts normalizes a URL without inventing hosts. The query is kept
+// separately so it can be rendered into {url} but never into {base}. Wildcards
+// are never expanded here.
+func huntURLParts(raw string) (full, base, query, host string) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > 2048 || strings.ContainsAny(raw, "\r\n\x00") {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	if !strings.Contains(raw, "://") {
 		if hostLineRe.MatchString(raw) || ipLineRe.MatchString(raw) {
-			return "", "", strings.ToLower(raw)
+			return "", "", "", strings.ToLower(raw)
 		}
-		return "", "", ""
+		return "", "", "", ""
 	}
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil {
-		return "", "", ""
+		return "", "", "", ""
 	}
 	host = strings.ToLower(strings.TrimSpace(u.Hostname()))
 	if host == "" || hostExcluded(host, nil) {
-		return "", "", ""
+		return "", "", "", ""
 	}
+	query = u.RawQuery
 	u.RawQuery = ""
 	u.Fragment = ""
 	full = u.String()
@@ -201,7 +361,73 @@ func huntURLParts(raw string) (full, base, host string) {
 		p = "/"
 	}
 	base = u.Scheme + "://" + u.Host + p
-	return full, base, host
+	return full, base, query, host
+}
+
+func huntTaskScheme(target string) string {
+	lower := strings.ToLower(strings.TrimSpace(target))
+	switch {
+	case strings.HasPrefix(lower, "https://"):
+		return "https"
+	case strings.HasPrefix(lower, "http://"):
+		return "http"
+	default:
+		return ""
+	}
+}
+
+// huntSurfaceScheme only uses a scheme from the task target or from evidence
+// tied to the same explicit host. It never invents a new host or trust domain.
+func huntSurfaceScheme(surface *huntSurface) string {
+	if surface == nil {
+		return ""
+	}
+	if surface.Scheme != "" {
+		return surface.Scheme
+	}
+	if surface.URL != "" {
+		if u, err := url.Parse(surface.URL); err == nil && (u.Scheme == "https" || u.Scheme == "http") {
+			return u.Scheme
+		}
+	}
+	for _, evidence := range surface.Evidence {
+		for _, found := range huntURLRe.FindAllString(evidence.Detail, -1) {
+			u, err := url.Parse(found)
+			if err == nil && strings.EqualFold(u.Hostname(), surface.Host) &&
+				(u.Scheme == "https" || u.Scheme == "http") {
+				return u.Scheme
+			}
+		}
+	}
+	return ""
+}
+
+// huntRenderURL returns the query-bearing value used for {url}. A host-only
+// surface has no path, so {url} checks stay host-incapable; huntRenderBase
+// supplies the scheme-aware fallback and deliberately drops the query.
+func huntRenderURL(surface *huntSurface) string {
+	if surface == nil || surface.URL == "" {
+		return ""
+	}
+	if surface.Query == "" {
+		return surface.URL
+	}
+	return surface.URL + "?" + surface.Query
+}
+
+func huntRenderBase(surface *huntSurface) string {
+	if surface == nil {
+		return ""
+	}
+	if surface.BaseURL != "" {
+		return surface.BaseURL
+	}
+	host := strings.ToLower(strings.TrimSpace(surface.Host))
+	scheme := huntSurfaceScheme(surface)
+	if host == "" || scheme == "" {
+		return ""
+	}
+	return scheme + "://" + host + "/"
 }
 
 func huntHasSourceRule(scope []string) bool {
@@ -265,7 +491,7 @@ func (idx *huntSurfaceIndex) add(task *Task, st *State, kind, raw, source, detai
 	if task == nil || raw == "" || len(raw) > 2048 {
 		return nil
 	}
-	full, base, host := huntURLParts(raw)
+	full, base, query, host := huntURLParts(raw)
 	lower := strings.ToLower(raw)
 	isSource := huntSourceAllowed(task, raw)
 	finalKind := strings.ToLower(strings.TrimSpace(kind))
@@ -307,8 +533,8 @@ func (idx *huntSurfaceIndex) add(task *Task, st *State, kind, raw, source, detai
 	if surface == nil {
 		surface = &huntSurface{
 			TaskID: task.ID, TaskTitle: task.Title, Kind: finalKind,
-			Value: raw, URL: full, BaseURL: base, Host: host,
-			Evidence: []huntEvidence{},
+			Value: raw, URL: full, Query: query, BaseURL: base, Host: host,
+			Scheme: huntTaskScheme(task.Target), Evidence: []huntEvidence{},
 		}
 		// A source rule or HTTPS URL is not a local filesystem path. Only
 		// literal local values may fill a {path} placeholder.
@@ -552,9 +778,11 @@ func isExplicitRepoURL(raw string) bool {
 }
 
 func renderHuntParams(check HuntPatternCheck, surface *huntSurface) (map[string]string, bool) {
+	renderedURL := huntRenderURL(surface)
+	renderedBase := huntRenderBase(surface)
 	replacer := strings.NewReplacer(
-		"{url}", surface.URL,
-		"{base}", surface.BaseURL,
+		"{url}", renderedURL,
+		"{base}", renderedBase,
 		"{host}", surface.Host,
 		"{domain}", surface.Host,
 		"{target}", surface.Value,
@@ -565,10 +793,10 @@ func renderHuntParams(check HuntPatternCheck, surface *huntSurface) (map[string]
 		if strings.Contains(value, "{path}") && surface.LocalPath == "" {
 			return nil, false
 		}
-		if strings.Contains(value, "{url}") && surface.URL == "" {
+		if strings.Contains(value, "{url}") && renderedURL == "" {
 			return nil, false
 		}
-		if strings.Contains(value, "{base}") && surface.BaseURL == "" {
+		if strings.Contains(value, "{base}") && renderedBase == "" {
 			return nil, false
 		}
 		if strings.Contains(value, "{host}") && surface.Host == "" {
@@ -584,10 +812,18 @@ func renderHuntParams(check HuntPatternCheck, surface *huntSurface) (map[string]
 			return nil, false
 		}
 		rendered := strings.TrimSpace(replacer.Replace(value))
-		if rendered == "" || strings.Contains(rendered, "{") || strings.ContainsAny(rendered, "\r\n\x00") {
+		for _, ph := range []string{"{url}", "{base}", "{host}", "{domain}", "{target}", "{path}"} {
+			if strings.Contains(rendered, ph) {
+				return nil, false
+			}
+		}
+		if rendered == "" || strings.ContainsAny(rendered, "\r\n\x00") {
 			return nil, false
 		}
 		params[key] = rendered
+	}
+	if check.AllowHostHeader {
+		params["allowHostHeader"] = "true"
 	}
 	return params, len(params) > 0
 }
@@ -602,6 +838,27 @@ func huntSignature(taskID, tool string, params map[string]string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func huntNoCandidatesNote(resp *HuntAdviceResponse) string {
+	reasons := []string{}
+	add := func(label string, n int) {
+		if n > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d %s", n, label))
+		}
+	}
+	add("skipped because the engagement username is not set; set Engagement.Username", resp.SkippedNoUsername)
+	add("skipped because the rationale was too short", resp.SkippedNoRationale)
+	add("skipped as unsafe or out of scope", resp.SkippedUnsafe)
+	add("skipped because the tool was missing or disabled", resp.SkippedMissingTool)
+	add("skipped as an already tested duplicate", resp.SkippedDuplicate)
+	add("skipped by the two-per-surface cap", resp.SkippedSurfaceCap)
+	add("skipped because a check has no assertion configured", resp.SkippedNoAssertion)
+	add("skipped by the response budget", resp.SkippedBudget)
+	if len(reasons) == 0 {
+		return "No candidates: no evidence-backed pattern matched the reviewed surfaces."
+	}
+	return "No candidates: " + strings.Join(reasons, "; ") + "."
+}
+
 func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error) {
 	if limit < 1 {
 		limit = 1
@@ -612,22 +869,43 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 	resp := HuntAdviceResponse{
 		TaskID:     taskID,
 		Patterns:   []HuntPatternMatch{},
+		Hypotheses: []HuntHypothesis{},
 		Candidates: []HuntAdvice{},
 		Note:       "Evidence-driven suggestions only; no requests were sent. Queueing still requires a human approval before execution.",
 	}
 	idx := collectHuntSurfaces(st, taskID)
 	resp.EvidenceReviewed = idx.counts
+	var authzByKey map[string]HuntHypothesis
+	resp.Hypotheses, authzByKey = huntAuthzHypotheses(st, taskID)
 	if idx.counts.Surfaces == 0 {
 		return resp, nil
 	}
 
-	tested := map[string]bool{}
+	testedAt := map[string]time.Time{}
+	ttlHours := st.Engagement.DedupeTTLHours
+	if ttlHours <= 0 {
+		ttlHours = 24
+	}
+	cutoff := time.Now().UTC().Add(-time.Duration(ttlHours) * time.Hour)
 	for _, task := range st.Tasks {
 		if taskID != "" && task.ID != taskID {
 			continue
 		}
 		for _, call := range task.ToolCalls {
-			tested[huntSignature(task.ID, call.Tool, call.Params)] = true
+			// Only an executed (or manually logged) call consumes a candidate.
+			// A queued approval must stay recoverable in advice until it runs.
+			status := strings.ToLower(strings.TrimSpace(call.Status))
+			if status != "running" && status != "done" && status != "logged" {
+				continue
+			}
+			at, err := time.Parse(time.RFC3339, strings.TrimSpace(call.At))
+			if err != nil || at.Before(cutoff) {
+				continue
+			}
+			signature := huntSignature(task.ID, call.Tool, call.Params)
+			if prior, ok := testedAt[signature]; !ok || at.After(prior) {
+				testedAt[signature] = at
+			}
 		}
 	}
 
@@ -635,6 +913,7 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 	patternMatches := map[string]*HuntPatternMatch{}
 	candidates := []HuntAdvice{}
 	seenCandidates := map[string]bool{}
+	surfaceCounts := map[string]int{}
 
 	surfaces := []*huntSurface{}
 	for _, surface := range idx.byKey {
@@ -652,7 +931,13 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 		if task == nil {
 			continue
 		}
+		surfaceKey := surface.TaskID + "|" + surface.Kind + "|" + strings.ToLower(surface.Value)
 		hintBonus, hints := huntSurfaceHints(surface)
+		hypothesis, hasHypothesis := huntMatchHypothesis(surface, authzByKey)
+		authzBonus := 0
+		if hasHypothesis {
+			authzBonus = int(hypothesis.SurfaceScore*10 + 0.5)
+		}
 		for _, pattern := range book.Patterns {
 			signals := matchHuntPattern(pattern, surface.Text)
 			if len(signals) == 0 {
@@ -676,14 +961,14 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 					continue
 				}
 				signature := huntSignature(task.ID, def.Name, params)
-				if tested[signature] || seenCandidates[signature] {
+				if _, alreadyTested := testedAt[signature]; alreadyTested || seenCandidates[signature] {
 					resp.SkippedDuplicate++
 					continue
 				}
 				argv, err := buildArgs(def, params, task, st.Engagement)
 				if err != nil {
 					if strings.Contains(strings.ToLower(err.Error()), "username") {
-						resp.SkippedNoRationale++
+						resp.SkippedNoUsername++
 					} else {
 						resp.SkippedUnsafe++
 					}
@@ -698,6 +983,11 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 					resp.SkippedNoRationale++
 					continue
 				}
+				if surfaceCounts[surfaceKey] >= 2 {
+					resp.SkippedSurfaceCap++
+					continue
+				}
+				surfaceCounts[surfaceKey]++
 				seenCandidates[signature] = true
 				evidence := []huntEvidence{}
 				for _, e := range surface.Evidence {
@@ -722,7 +1012,10 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 					Requires:     redactSecrets(check.Requires),
 					Evidence:     evidence,
 					Hints:        append([]string{}, hints...),
-					Score:        surface.Score + patternScore + check.Score + hintBonus,
+					OracleID:     hypothesis.OracleID,
+					Identity:     hypothesis.Identity,
+					SurfaceScore: hypothesis.SurfaceScore,
+					Score:        surface.Score + patternScore + check.Score + hintBonus + authzBonus,
 				})
 			}
 		}
@@ -735,9 +1028,13 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 		return candidates[i].ID < candidates[j].ID
 	})
 	if len(candidates) > limit {
+		resp.SkippedBudget += len(candidates) - limit
 		candidates = candidates[:limit]
 	}
 	resp.Candidates = candidates
+	if len(candidates) == 0 {
+		resp.Note = huntNoCandidatesNote(&resp)
+	}
 	if len(candidates) > 0 {
 		top := candidates[0]
 		resp.Recommendation = &top

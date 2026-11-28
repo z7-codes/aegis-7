@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Aegis-7 Hardened Lab</title>
+  <style>
+    body { background:#0B0F14; color:#D6E2ED; font-family:ui-monospace,monospace; padding:2rem; }
+    input,button,pre { font-family:inherit; }
+    input,button { background:#111820; color:#00E5A0; border:1px solid #00E5A0; padding:.4rem; }
+    pre { white-space:pre-wrap; border:1px solid #223; padding:1rem; }
+  </style>
+</head>
+<body>
+  <h1>Aegis-7 Hardened Lab</h1>
+  <p>Disposable local target. Two tenants, UUID object IDs, REST + GraphQL + SPA. All routes require a bearer token except health, login, seed manifest and the two deliberate auth-bypass seeds.</p>
+  <form id="f">
+    <input id="tenant" value="alpha" aria-label="tenant">
+    <input id="user" value="user" aria-label="user">
+    <input id="password" value="lab-password" aria-label="password">
+    <button type="submit">login</button>
+  </form>
+  <pre id="out">ready</pre>
+  <script>
+    document.getElementById('f').addEventListener('submit', async e => {
+      e.preventDefault();
+      const body = {
+        tenant: document.getElementById('tenant').value,
+        user: document.getElementById('user').value,
+        password: document.getElementById('password').value
+      };
+      const r = await fetch('/login', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)});
+      const j = await r.json();
+      document.getElementById('out').textContent = JSON.stringify(j, null, 2);
+    });
+  </script>
+</body>
+</html>

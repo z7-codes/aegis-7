@@ -1,0 +1,16 @@
+{
+  "id": "bench-hardened-r2-14-SQLI-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:55:19.362001443Z",
+  "updatedAt": "2026-11-28T11:55:19.376535674Z",
+  "startedAt": "2026-11-28T11:55:19.362001443Z",
+  "scopeHash": "7ced0bd105ceb42d1cd7318bc9567bf9cac1fff73a2cb34b16b48a67515f6e3c",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

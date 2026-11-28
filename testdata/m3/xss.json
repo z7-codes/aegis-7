@@ -1,0 +1,43 @@
+{
+  "family": "xss",
+  "cases": [
+    {
+      "name": "reflected-raw-true",
+      "oracle": "oracle-xss-reflected",
+      "expect": "VERIFIED",
+      "token": "AEGIS-XSS-PROOF-REFLECTED-FIXTURE",
+      "probes": [
+        {"label": "reflection", "payload": "{{PAYLOAD}}", "response": "HTTP/1.1 200 OK\nContent-Type: text/html\n\n<html><body><div>{{PAYLOAD}}</div></body></html>", "status": 200}
+      ]
+    },
+    {
+      "name": "stored-raw-true",
+      "oracle": "oracle-xss-stored",
+      "expect": "VERIFIED",
+      "token": "AEGIS-XSS-PROOF-STORED-FIXTURE",
+      "probes": [
+        {"label": "write-1-body:body", "payload": "{{PAYLOAD}}", "response": "HTTP/1.1 201 Created\n\n{\"status\":\"NOTE-STORED\"}", "status": 201},
+        {"label": "confirm-TOKEN", "payload": "{{PAYLOAD}}", "response": "HTTP/1.1 200 OK\n\n{\"notes\":[{\"id\":\"1\",\"body\":\"{{PAYLOAD}}\"}]}", "status": 200}
+      ]
+    },
+    {
+      "name": "reflected-html-escaped-noise",
+      "oracle": "oracle-xss-reflected",
+      "expect": "REJECTED",
+      "token": "AEGIS-XSS-PROOF-ESCAPED-FIXTURE",
+      "probes": [
+        {"label": "reflection", "payload": "{{ESCAPED_PAYLOAD}}", "response": "HTTP/1.1 200 OK\nContent-Type: text/html\n\n<html><body><div>{{ESCAPED_PAYLOAD}}</div></body></html>", "status": 200}
+      ]
+    },
+    {
+      "name": "generic-404-noise",
+      "oracle": "oracle-xss-stored",
+      "expect": "REJECTED",
+      "token": "AEGIS-XSS-PROOF-404-FIXTURE",
+      "probes": [
+        {"label": "write-1-body:body", "payload": "{{PAYLOAD}}", "response": "HTTP/1.1 201 Created\n\n{\"status\":\"NOTE-STORED\"}", "status": 201},
+        {"label": "confirm-TOKEN", "payload": "{{PAYLOAD}}", "response": "HTTP/1.1 404 Not Found\n\n{\"error\":\"not found\"}", "status": 404}
+      ]
+    }
+  ]
+}

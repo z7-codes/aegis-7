@@ -1,0 +1,91 @@
+{
+  "family": "ssrf",
+  "cases": [
+    {
+      "name": "metadata-marker-true",
+      "expect": "SUSPECTED",
+      "probes": [
+        {
+          "label": "baseline",
+          "response": "HTTP/1.1 400 Bad Request\n\n{\"error\":\"request failed\"}",
+          "status": 400
+        },
+        {
+          "label": "internal-1",
+          "payload": "http://169.254.169.254/latest/meta-data/",
+          "response": "HTTP/1.1 200 OK\n\n{\"marker\":\"SSRF-INTERNAL-METADATA-TOKEN\"}",
+          "status": 200
+        }
+      ]
+    },
+    {
+      "name": "internal-token-target-hit",
+      "expect": "VERIFIED",
+      "token": "aegis-oob-ssrf-target-fixture",
+      "collab_hits": [
+        {
+          "kind": "target",
+          "path": "/oob/aegis-oob-ssrf-target-fixture",
+          "source_ip": "172.28.0.7",
+          "remote_addr": "172.28.0.7:41234"
+        }
+      ],
+      "probes": [
+        {
+          "label": "baseline",
+          "response": "HTTP/1.1 200 OK\n\n{\"body\":\"public\"}",
+          "status": 200
+        },
+        {
+          "label": "collab-oob",
+          "payload": "http://fixture.aegis-collab.lab:8083/oob/aegis-oob-ssrf-target-fixture",
+          "response": "HTTP/1.1 204 No Content\n\n",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "name": "url-target-hit",
+      "expect": "VERIFIED",
+      "token": "aegis-oob-ssrf-url-target-fixture",
+      "collab_hits": [
+        {
+          "kind": "target",
+          "path": "/oob/aegis-oob-ssrf-url-target-fixture",
+          "source_ip": "172.28.0.8",
+          "remote_addr": "172.28.0.8:41236"
+        }
+      ],
+      "probes": [
+        {
+          "label": "baseline",
+          "response": "HTTP/1.1 200 OK\n\n{\"body\":\"public\"}",
+          "status": 200
+        },
+        {
+          "label": "collab-oob",
+          "payload": "http://fixture.aegis-collab.lab:8083/oob/aegis-oob-ssrf-url-target-fixture",
+          "response": "HTTP/1.1 204 No Content\n\n",
+          "status": 204
+        }
+      ]
+    },
+    {
+      "name": "generic-404-noise",
+      "expect": "REJECTED",
+      "probes": [
+        {
+          "label": "baseline",
+          "response": "HTTP/1.1 200 OK\n\n{\"body\":\"public\"}",
+          "status": 200
+        },
+        {
+          "label": "internal-1",
+          "payload": "http://169.254.169.254/",
+          "response": "HTTP/1.1 404 Not Found\n\n{\"error\":\"not found\"}",
+          "status": 404
+        }
+      ]
+    }
+  ]
+}

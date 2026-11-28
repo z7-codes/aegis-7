@@ -4,3 +4,5 @@ aegis-7.exe
 *.log
 .DS_Store
 dist/
+# Disposable lab credentials are written per benchmark run; never commit them.
+bench/**/creds.json

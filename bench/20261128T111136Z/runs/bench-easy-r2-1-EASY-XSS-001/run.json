@@ -1,0 +1,16 @@
+{
+  "id": "bench-easy-r2-1-EASY-XSS-001",
+  "phase": "report",
+  "createdAt": "2026-11-28T11:14:51.056907329Z",
+  "updatedAt": "2026-11-28T11:14:51.070947517Z",
+  "startedAt": "2026-11-28T11:14:51.056907329Z",
+  "scopeHash": "bd42ca21cf2c692316ed1f1bce163245c5cbe30dc915975675d23cb41392638c",
+  "budget": {
+    "maxRequests": 1000,
+    "maxTime": 0,
+    "maxDepth": 0
+  },
+  "cursor": {},
+  "requestsUsed": 0,
+  "stopped": true
+}

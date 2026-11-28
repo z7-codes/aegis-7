@@ -1,0 +1,48 @@
+{
+  "family": "sqli",
+  "cases": [
+    {
+      "name": "error-signature-true",
+      "expect": "VERIFIED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"rows\":[]}", "status": 200},
+        {"label": "error-1", "payload": "'", "response": "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"marker\":\"SQLI-CONFIRMED\",\"rows\":[{\"id\":\"1\"},{\"id\":\"2\"}]}", "status": 200}
+      ]
+    },
+    {
+      "name": "boolean-pair-true",
+      "expect": "VERIFIED",
+      "probes": [
+        {"label": "boolean-true-1", "payload": "' OR '1'='1", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[{\"id\":\"1\",\"secret\":\"ALPHA-DOC-SECRET\"},{\"id\":\"2\",\"secret\":\"BETA-DOC-SECRET\"}]}", "status": 200},
+        {"label": "boolean-false-1", "payload": "' AND '1'='2", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "status": 200},
+        {"label": "boolean-true-2", "payload": "' OR '1'='1", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[{\"id\":\"1\",\"secret\":\"ALPHA-DOC-SECRET\"},{\"id\":\"2\",\"secret\":\"BETA-DOC-SECRET\"}]}", "status": 200},
+        {"label": "boolean-false-2", "payload": "' AND '1'='2", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "status": 200},
+        {"label": "boolean-true-3", "payload": "' OR '1'='1", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[{\"id\":\"1\",\"secret\":\"ALPHA-DOC-SECRET\"},{\"id\":\"2\",\"secret\":\"BETA-DOC-SECRET\"}]}", "status": 200},
+        {"label": "boolean-false-3", "payload": "' AND '1'='2", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "status": 200}
+      ]
+    },
+    {
+      "name": "always-500-noise",
+      "expect": "REJECTED",
+      "probes": [
+        {"label": "baseline", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "status": 200},
+        {"label": "error-1", "payload": "'", "response": "HTTP/1.1 500 Internal Server Error\n\n{\"error\":\"request failed\"}", "status": 500},
+        {"label": "error-2", "payload": "\"", "response": "HTTP/1.1 500 Internal Server Error\n\n{\"error\":\"request failed\"}", "status": 500}
+      ]
+    },
+    {
+      "name": "timing-jitter-noise",
+      "expect": "REJECTED",
+      "probes": [
+        {"label": "time-baseline-1", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "duration_ms": 10, "status": 200},
+        {"label": "time-baseline-2", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "duration_ms": 12, "status": 200},
+        {"label": "time-baseline-3", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "duration_ms": 11, "status": 200},
+        {"label": "time-baseline-4", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "duration_ms": 9, "status": 200},
+        {"label": "time-baseline-5", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "duration_ms": 10, "status": 200},
+        {"label": "time-payload-1", "payload": "' OR SLEEP(1)--", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "duration_ms": 12, "status": 200},
+        {"label": "time-payload-2", "payload": "' OR SLEEP(1)--", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "duration_ms": 9, "status": 200},
+        {"label": "time-payload-3", "payload": "' OR SLEEP(1)--", "response": "HTTP/1.1 200 OK\n\n{\"rows\":[]}", "duration_ms": 11, "status": 200}
+      ]
+    }
+  ]
+}

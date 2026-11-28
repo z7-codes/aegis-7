@@ -1,0 +1,21 @@
+name: Feature request
+description: A capability, tool adapter or playbook pattern
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes: { label: What can you not do today }
+    validations: { required: true }
+  - type: textarea
+    id: proposal
+    attributes: { label: Smallest thing that would fix it }
+    validations: { required: true }
+  - type: dropdown
+    id: invariant
+    attributes:
+      label: Does it need an invariant relaxed?
+      options: ["No", "Scope", "Approval", "argv/no-shell", "Read-only default", "Other"]
+    validations: { required: true }
+  - type: textarea
+    id: notes
+    attributes: { label: Prior art or references }
