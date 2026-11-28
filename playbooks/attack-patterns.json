@@ -1,0 +1,299 @@
+{
+  "version": 1,
+  "note": "Evidence-driven test ideas only. Every check still requires task scope, program exclusions, hard-mode rationale and a human approval before execution.",
+  "patterns": [
+    {
+      "id": "vaadin-ui",
+      "name": "Vaadin UI / Flow routes",
+      "tech": "Vaadin",
+      "description": "Read the bootstrap and service surface before attempting any role or route check.",
+      "signals": [
+        "(?i)vaadin",
+        "(?i)flow-client",
+        "(?i)v-r=",
+        "(?i)vaadin\\.router",
+        "(?i)com\\.vaadin"
+      ],
+      "checks": [
+        {
+          "id": "vaadin-bootstrap",
+          "tool": "http-get-identified",
+          "params": {"url": "{url}"},
+          "rationale": "Read the in-scope Vaadin bootstrap with required VDP identification headers to locate route and service references before any access-control test.",
+          "expected": "Bootstrap HTML or scripts expose Vaadin route names, service URLs or role checks.",
+          "requires": "Read-only; no credentials required.",
+          "score": 10
+        },
+        {
+          "id": "vaadin-cors-preflight",
+          "tool": "http-options-identified-preflight",
+          "params": {
+            "url": "{base}",
+            "header1": "Origin: https://example.invalid",
+            "header2": "Access-Control-Request-Method: GET",
+            "header3": "Access-Control-Request-Headers: X-Requested-With"
+          },
+          "rationale": "Check a benign cross-origin preflight against the in-scope Vaadin endpoint because framework routes often inherit inconsistent CORS policy.",
+          "expected": "ACAO or ACAM reflects an arbitrary origin with credentials allowed; reflection alone remains informational.",
+          "requires": "Read-only OPTIONS; interpret conservatively.",
+          "score": 4
+        }
+      ]
+    },
+    {
+      "id": "graphql-api",
+      "name": "GraphQL query and mutation surface",
+      "tech": "GraphQL",
+      "description": "Verify introspection and cross-origin metadata exposure with minimal read-only traffic.",
+      "signals": [
+        "(?i)/graphql",
+        "(?i)application/graphql",
+        "(?i)__schema",
+        "(?i)graphql",
+        "(?i)\"data\"\\s*:\\s*\\{"
+      ],
+      "checks": [
+        {
+          "id": "graphql-status",
+          "tool": "http-get-status-identified",
+          "params": {"url": "{base}"},
+          "rationale": "Read only GraphQL endpoint headers and status with VDP identification to check for unauthenticated query or introspection exposure.",
+          "expected": "200 or 400 with a GraphQL-shaped body, or an Allow header listing query methods.",
+          "requires": "Headers-only GET; no state change.",
+          "score": 12
+        },
+        {
+          "id": "graphql-introspection",
+          "tool": "http-post-json-identified",
+          "params": {
+            "url": "{base}",
+            "body": "{\"query\":\"{__schema{queryType{name}}}\"}"
+          },
+          "rationale": "Submit one minimal read-only introspection query to verify whether schema discovery is exposed to callers without authorization.",
+          "expected": "__schema data is returned without an authorized session.",
+          "requires": "Read-only query; stop if the endpoint requires your own test account and you do not have one.",
+          "score": 14
+        },
+        {
+          "id": "graphql-cors-preflight",
+          "tool": "http-options-identified-preflight",
+          "params": {
+            "url": "{base}",
+            "header1": "Content-Type: application/json",
+            "header2": "Origin: https://example.invalid",
+            "header3": "Access-Control-Request-Method: POST"
+          },
+          "rationale": "Probe the GraphQL endpoint with a benign cross-origin preflight before considering any mutation or authenticated test.",
+          "expected": "ACAO reflecting an arbitrary origin together with credentials support.",
+          "requires": "Read-only OPTIONS.",
+          "score": 5
+        }
+      ]
+    },
+    {
+      "id": "rest-json-api",
+      "name": "REST / JSON object surface",
+      "tech": "REST",
+      "description": "Look for excessive data exposure, authorization drift between equivalent requests and unsafe CORS.",
+      "signals": [
+        "(?i)/api/",
+        "(?i)application/json",
+        "(?i)application/problem\\+json",
+        "(?i)\"id\"\\s*:",
+        "(?i)/v[0-9]+/"
+      ],
+      "checks": [
+        {
+          "id": "rest-get",
+          "tool": "http-get-identified",
+          "params": {"url": "{url}"},
+          "rationale": "Inspect the in-scope REST endpoint with VDP identification headers for excessive data exposure and authorization clues.",
+          "expected": "JSON fields reveal another user's data, internal identifiers or role information without authorization.",
+          "requires": "Read-only GET on an explicitly listed asset.",
+          "score": 9
+        },
+        {
+          "id": "rest-header-variant",
+          "tool": "http-get-identified-custom",
+          "params": {"url": "{url}", "header": "X-Requested-With: XMLHttpRequest"},
+          "rationale": "Compare the same authorized GET with a benign X-Requested-With header to detect routing or authorization differences on the in-scope API.",
+          "expected": "Status or body changes for the same object without a legitimate reason.",
+          "requires": "Use only an own/test account for authenticated variants.",
+          "score": 6
+        },
+        {
+          "id": "rest-cors-preflight",
+          "tool": "http-options-identified-preflight",
+          "params": {
+            "url": "{url}",
+            "header1": "Origin: https://example.invalid",
+            "header2": "Access-Control-Request-Method: GET",
+            "header3": "Access-Control-Request-Headers: Authorization"
+          },
+          "rationale": "Evaluate whether the in-scope JSON API permits arbitrary cross-origin reads of sensitive responses before any authenticated check.",
+          "expected": "ACAO reflects an attacker-controlled origin and ACAC is true.",
+          "requires": "Read-only OPTIONS; reflection alone is not impact.",
+          "score": 4
+        }
+      ]
+    },
+    {
+      "id": "sso-oidc",
+      "name": "SSO / OAuth / OIDC / SAML",
+      "tech": "Identity",
+      "description": "Inspect metadata and redirect trust assumptions without authentication flows or credential submissions.",
+      "signals": [
+        "(?i)oauth",
+        "(?i)oidc",
+        "(?i)openid",
+        "(?i)saml",
+        "(?i)/authorize",
+        "(?i)/token",
+        "(?i)\\.well-known"
+      ],
+      "checks": [
+        {
+          "id": "sso-metadata",
+          "tool": "http-get-identified",
+          "params": {"url": "{url}"},
+          "rationale": "Read the in-scope SSO metadata response with identification headers to review issuer, redirect URI and discovery validation assumptions.",
+          "expected": "Metadata or error output reveals overly broad redirect URI or audience patterns.",
+          "requires": "Read-only; never submit real credentials.",
+          "score": 10
+        },
+        {
+          "id": "sso-token-cors",
+          "tool": "http-options-identified-preflight",
+          "params": {
+            "url": "{base}",
+            "header1": "Origin: https://example.invalid",
+            "header2": "Access-Control-Request-Method: GET",
+            "header3": "Access-Control-Request-Headers: Authorization"
+          },
+          "rationale": "Check whether a token or discovery endpoint allows arbitrary cross-origin reads of sensitive metadata from an attacker-controlled origin.",
+          "expected": "ACAO reflects an arbitrary origin with credentials support on a token-bearing endpoint.",
+          "requires": "Read-only OPTIONS.",
+          "score": 6
+        }
+      ]
+    },
+    {
+      "id": "ai-llm-endpoint",
+      "name": "AI / LLM endpoint",
+      "tech": "AI",
+      "description": "Check metadata and cross-origin exposure first; generate injection payloads locally for manual proxy use.",
+      "signals": [
+        "(?i)llm",
+        "(?i)prompt",
+        "(?i)chat/completions",
+        "(?i)/v1/chat",
+        "(?i)(^|/)ai/",
+        "(?i)openai",
+        "(?i)anthropic"
+      ],
+      "checks": [
+        {
+          "id": "ai-metadata",
+          "tool": "http-get-identified",
+          "params": {"url": "{url}"},
+          "rationale": "Inspect the in-scope AI endpoint read-only with identification headers for exposed model metadata or prompt templates.",
+          "expected": "Model names, system prompt fragments or internal tool definitions are exposed without authorization.",
+          "requires": "Read-only; no provider calls or paid usage.",
+          "score": 10
+        },
+        {
+          "id": "ai-cors-preflight",
+          "tool": "http-options-identified-preflight",
+          "params": {
+            "url": "{base}",
+            "header1": "Origin: https://example.invalid",
+            "header2": "Access-Control-Request-Method: POST",
+            "header3": "Access-Control-Request-Headers: Content-Type"
+          },
+          "rationale": "Check whether the in-scope AI endpoint permits arbitrary cross-origin reads of model output before any prompt-injection test.",
+          "expected": "ACAO reflects an arbitrary origin with credentials support on a model output endpoint.",
+          "requires": "Read-only OPTIONS.",
+          "score": 5
+        },
+        {
+          "id": "ai-local-dataset",
+          "tool": "spikee-generate",
+          "params": {"seedfolder": "datasets/seeds-cybersec-2026-01", "format": "burp"},
+          "rationale": "Generate a local prompt-injection dataset for manual Burp Intruder use after confirming the AI endpoint is explicitly in scope.",
+          "expected": "A Burp-compatible simple-list payload file is created locally; no target request is sent.",
+          "requires": "Only for an authorized LLM target; local generation sends no requests.",
+          "score": 3
+        }
+      ]
+    },
+    {
+      "id": "spa-bundles",
+      "name": "SPA bundle and client routes",
+      "tech": "SPA",
+      "description": "Render the app and inspect bundles to discover client routes and API calls that static HTML hides.",
+      "signals": [
+        "(?i)<script",
+        "(?i)webpack",
+        "(?i)vite",
+        "(?i)next\\.js",
+        "(?i)__NEXT_DATA__",
+        "(?i)\\.js",
+        "(?i)application/javascript"
+      ],
+      "checks": [
+        {
+          "id": "spa-dom-render",
+          "tool": "browser-dom",
+          "params": {"url": "{url}"},
+          "rationale": "Render the in-scope SPA read-only to reveal client-side routes and API calls that static HTML alone does not show.",
+          "expected": "DOM contains route names, hidden navigation or API references worth manual review.",
+          "requires": "Read-only headless browser; do not automate clicks or state changes.",
+          "score": 8
+        },
+        {
+          "id": "spa-bundle-read",
+          "tool": "http-get-identified",
+          "params": {"url": "{url}"},
+          "rationale": "Read the in-scope JavaScript asset with identification headers to locate endpoint references and client-side authorization assumptions.",
+          "expected": "Bundle references unlinked APIs, role gates or sensitive configuration.",
+          "requires": "Read-only GET on an in-scope URL.",
+          "score": 6
+        }
+      ]
+    },
+    {
+      "id": "source-ci",
+      "name": "Source and CI configuration",
+      "tech": "Source",
+      "description": "Review only explicitly listed repositories or local source paths; never infer or enumerate unlisted repos.",
+      "signals": [
+        "(?i)^source:",
+        "(?i)github\\.com/",
+        "(?i)gitlab\\.com/",
+        "(?i)\\.github/workflows",
+        "(?i)ci/cd",
+        "(?i)workflow_dispatch"
+      ],
+      "checks": [
+        {
+          "id": "source-refs",
+          "tool": "repo-ls-remote",
+          "params": {"url": "{url}"},
+          "rationale": "List refs of an explicitly listed source repository to confirm which branches exist before reviewing code read-only.",
+          "expected": "Refs identify branches or tags that match the authorized source asset.",
+          "requires": "Only an explicit owner/repository URL in exact source scope; org-only URLs are not executable.",
+          "score": 6
+        },
+        {
+          "id": "source-local-status",
+          "tool": "git-status-path",
+          "params": {"path": "{path}"},
+          "rationale": "Inspect an authorized local repository path read-only before reviewing its workflow and configuration files.",
+          "expected": "Repository path resolves locally and remains unchanged by AEGIS-7.",
+          "requires": "Only an explicit local path from task scope.",
+          "score": 4
+        }
+      ]
+    }
+  ]
+}

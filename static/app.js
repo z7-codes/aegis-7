@@ -4,8 +4,11 @@ const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const time = v => v ? String(v).replace('T',' ').replace('Z','') : '—';
 const short = (v, n = 90) => { const s = String(v ?? ''); return s.length > n ? s.slice(0, n) + '…' : s; };
+const lines = v => String(v ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 
 let S = { meta:{brand:{}}, targets:[], tasks:[], findings:[], assets:[], traffic:[], agents:[], logs:[], tools:[], approvals:[] };
+let H = { taskId:'', limit:'1', advice:null, triage:null, playbooks:null,
+          form:{observation:'', evidence:'', url:'', host:'', createDraft:false} };
 let view = 'overview', selTask = null, selFinding = null, selTraffic = null, taskTab = 'notes';
 let hiddenTypes = new Set();
 
@@ -50,6 +53,7 @@ const VIEWS = {
   engagement: ['Engagement', 'Program scope · exclusions · identification headers · request budget'],
   graph: ['Asset Graph', 'Domains · IPs · ports · sites · endpoints and their links'],
   traffic: ['Captured Traffic', 'Browser extension evidence, searchable'],
+  hunt: ['Hunt', 'Evidence-driven next moves · attack patterns · impact triage'],
   findings: ['Findings', 'Human-validated reports with local fingerprint checks'],
   agents: ['Agents', 'Multi-agent swarm — every power, one cockpit'],
   llm: ['LLM Config', 'OpenCode · free / limitless · no paid AI dependency'],
@@ -97,6 +101,7 @@ function render() {
   if (view === 'engagement') renderEngagement();
   if (view === 'graph') renderGraph('graphMain', false);
   if (view === 'traffic') renderTraffic();
+  if (view === 'hunt') renderHunt();
   if (view === 'findings') renderFindings();
   if (view === 'agents') renderAgents();
   if (view === 'llm') renderLLM();
@@ -441,6 +446,126 @@ function renderTraffic() {
       <h4>Response body</h4><pre class="code">${esc(e.responseBody || '(empty)')}</pre>
     </div>`;
 }
+
+/* ---------------- HUNT ---------------- */
+function captureHuntForm() {
+  if ($('#huntObservation')) H.form.observation = $('#huntObservation').value;
+  if ($('#huntEvidence')) H.form.evidence = $('#huntEvidence').value;
+  if ($('#huntUrl')) H.form.url = $('#huntUrl').value;
+  if ($('#huntHost')) H.form.host = $('#huntHost').value;
+  if ($('#huntCreateDraft')) H.form.createDraft = $('#huntCreateDraft').checked;
+  if ($('#huntLimit')) H.limit = $('#huntLimit').value;
+}
+
+function renderHunt() {
+  captureHuntForm();
+  const tasks = S.tasks || [];
+  if (H.taskId && !tasks.some(t => t.id === H.taskId)) H.taskId = '';
+  const opts = ['<option value="">— all tasks —</option>'].concat(tasks.map(t =>
+    `<option value="${esc(t.id)}">${esc(t.title || t.target || t.id)}</option>`)).join('');
+  if ($('#huntTask') && $('#huntTask').innerHTML !== opts) $('#huntTask').innerHTML = opts;
+  $('#huntTask').value = H.taskId || '';
+  $('#huntLimit').value = H.limit || '1';
+  const setValue = (id, value) => { const el = $('#' + id); if (el && document.activeElement !== el) el.value = value || ''; };
+  setValue('huntObservation', H.form.observation);
+  setValue('huntEvidence', H.form.evidence);
+  setValue('huntUrl', H.form.url);
+  setValue('huntHost', H.form.host);
+  $('#huntCreateDraft').checked = H.form.createDraft === true;
+
+  const box = $('#huntAdvice');
+  const c = H.advice?.recommendation;
+  if (!H.advice) {
+    box.innerHTML = 'No advice loaded. Pick a task and ask for the next move.';
+  } else if (!c) {
+    box.innerHTML = `<div class="scope-line">No safe untested step found. Reviewed ${H.advice.evidenceReviewed?.surfaces || 0} surfaces · ${H.advice.skippedDuplicate || 0} already tested · ${H.advice.skippedUnsafe || 0} blocked by scope policy.</div>`;
+  } else {
+    const field = (label, val) => `<div class="field"><div class="muted">${label}</div><div class="nbody" style="white-space:pre-wrap">${esc(val) || '—'}</div></div>`;
+    box.innerHTML = `<div class="detail-head"><h2>${tag('NEXT', 'ok')} ${esc(c.patternName)}</h2>
+      <div class="meta"><span>${tag(c.tool, c.toolDetected ? 'ok' : '')}</span><span>${esc(short(c.surface, 90))}</span><span>score ${esc(c.score)}</span></div></div>
+      <div class="detail-body">
+        ${field('Why this is next', c.rationale)}${field('Expected evidence', c.expected)}${field('Constraint', c.requires)}
+        <h4>Approval-gated parameters</h4><pre class="code">${esc(JSON.stringify(c.params, null, 2))}</pre>
+        <h4>Observed evidence</h4><pre class="code">${esc((c.evidence || []).map(e => e.source + ': ' + e.detail).join('\n') || '(none)')}</pre>
+        <div class="scope-line">Reviewed ${H.advice.evidenceReviewed?.surfaces || 0} surfaces · ${H.advice.skippedDuplicate || 0} already tested · ${H.advice.skippedUnsafe || 0} blocked by safety · originality remains unknown.</div>
+      </div>`;
+  }
+
+  const tr = $('#huntTriageResult');
+  if (!H.triage) {
+    tr.innerHTML = 'No triage result yet.';
+  } else if (H.triage.status === 'rejected') {
+    tr.innerHTML = `<div class="scope-line">${tag('REJECTED', 'high')} ${esc(H.triage.rejectionReason || 'Out of scope.')}</div>`;
+  } else {
+    tr.innerHTML = `<div class="detail-head"><h2>${tag('CANDIDATE', 'info')} ${esc(H.triage.title)}</h2>
+      <div class="meta"><span>${esc(H.triage.category)}</span><span>${esc(short(H.triage.asset, 80))}</span>${H.triage.draftCreated ? tag('DRAFT CREATED', 'ok') : tag('NO DRAFT', '')}</div></div>
+      <div class="detail-body"><h4>Impact to prove</h4><div class="nbody">${esc(H.triage.impact)}</div>
+      <h4>Proof still required</h4><pre class="code">${esc((H.triage.needsProof || []).map(v => '- ' + v).join('\n'))}</pre>
+      <h4>Evidence reviewed</h4><pre class="code">${esc((H.triage.evidence || []).join('\n'))}</pre>
+      <div class="scope-line">readyToReport: ${H.triage.readyToReport ? 'yes' : 'no'} · originality: unknown · validatedBy: pending</div></div>`;
+  }
+
+  if (!H.playbooks) {
+    $('#huntPlaybooks').innerHTML = '<div class="empty">Load playbooks to inspect the patterns.</div>';
+  } else {
+    $('#huntPlaybooks').innerHTML = (H.playbooks.patterns || []).map(p => `<div class="row">
+      <div class="r1"><span class="title">${esc(p.name)}</span>${tag(p.tech, 'info')}</div>
+      <div class="meta"><span>${esc(p.id)}</span><span>${(p.checks || []).length} checks</span><span>v${esc(H.playbooks.version)}</span></div>
+      <div class="desc">${esc(p.description || '')}</div>
+      <pre class="code" style="margin-top:7px">${esc((p.checks || []).map(c => c.id + ' → ' + c.tool + ' — ' + c.rationale).join('\n'))}</pre></div>`).join('') || '<div class="empty">No playbooks loaded.</div>';
+  }
+}
+
+async function huntAdvise() {
+  try {
+    H.taskId = $('#huntTask').value;
+    H.limit = $('#huntLimit').value;
+    H.advice = await api('/api/hunt/advice?taskId=' + encodeURIComponent(H.taskId) + '&limit=' + H.limit);
+    renderHunt();
+    toast(H.advice.recommendation ? 'Next move ready — still needs approval' : 'No safe next step found');
+  } catch (e) { toast(e.message, true); }
+}
+
+async function huntQueue() {
+  try {
+    const taskId = $('#huntTask').value || H.advice?.recommendation?.taskId;
+    if (!taskId) { toast('Select a task first', true); return; }
+    await api('/api/hunt/advice/queue', 'POST', { taskId, candidateId: H.advice?.recommendation?.id || '' });
+    H.advice = null;
+    toast('Queued for human approval');
+    await load();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function huntLoadPlaybooks() {
+  try { H.playbooks = await api('/api/hunt/playbooks'); renderHunt(); toast('Playbooks loaded'); }
+  catch (e) { toast(e.message, true); }
+}
+
+async function huntTriage() {
+  try {
+    captureHuntForm();
+    const body = {
+      taskId: $('#huntTask').value,
+      observation: $('#huntObservation').value,
+      evidence: lines($('#huntEvidence').value),
+      url: $('#huntUrl').value,
+      host: $('#huntHost').value,
+      createDraft: $('#huntCreateDraft').checked
+    };
+    H.triage = await api('/api/hunt/triage', 'POST', body);
+    renderHunt();
+    toast(H.triage.draftCreated ? 'Draft finding created — validation still pending' : 'Triage candidate ready');
+    if (H.triage.draftCreated) await load();
+  } catch (e) { toast(e.message, true); }
+}
+
+$('#huntTask').onchange = e => { H.taskId = e.target.value; };
+$('#huntLimit').onchange = e => { H.limit = e.target.value; };
+$('#huntAdviseBtn').onclick = huntAdvise;
+$('#huntQueueBtn').onclick = huntQueue;
+$('#huntPlaybooksBtn').onclick = huntLoadPlaybooks;
+$('#huntTriageBtn').onclick = huntTriage;
 
 /* ---------------- FINDINGS ---------------- */
 function renderFindings() {

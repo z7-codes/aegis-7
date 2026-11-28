@@ -26,6 +26,7 @@
       <button class="nav-item" data-view="engagement"><span class="ico">◎</span>Engagement</button>
       <button class="nav-item" data-view="graph"><span class="ico">⌘</span>Asset Graph</button>
       <button class="nav-item" data-view="traffic"><span class="ico">⇄</span>Traffic</button>
+      <button class="nav-item" data-view="hunt"><span class="ico">⚡</span>Hunt</button>
       <button class="nav-item" data-view="findings"><span class="ico">◆</span>Findings<span class="badge" id="badgeFindings">0</span></button>
     </nav>
 
@@ -164,6 +165,39 @@
             <div id="trafficList" class="list"></div>
           </div>
           <div class="panel detail-panel" id="trafficDetail"><div class="empty">Select a request to inspect it.</div></div>
+        </div>
+      </section>
+
+      <!-- HUNT -->
+      <section class="view" data-view="hunt">
+        <div class="panel form-panel">
+          <div class="panel-head"><h3>Hunter advisor</h3><span class="muted">One evidence-backed next move at a time · scope + approval still enforced</span></div>
+          <div class="form-grid">
+            <label>Task<select id="huntTask"></select></label>
+            <label>Candidates to review<select id="huntLimit"><option value="1">1 (recommended)</option><option value="3">3</option><option value="5">5</option></select></label>
+          </div>
+          <div class="form-actions">
+            <button class="btn primary" id="huntAdviseBtn">Get next move</button>
+            <button class="btn" id="huntQueueBtn">Queue top move for approval</button>
+            <button class="btn" id="huntPlaybooksBtn">Load playbooks</button>
+          </div>
+          <div id="huntAdvice" class="scope-line muted">No advice loaded.</div>
+        </div>
+        <div class="panel form-panel">
+          <div class="panel-head"><h3>Impact / finding triage</h3><span class="muted">Candidates stay unvalidated; originality remains unknown</span></div>
+          <div class="form-grid">
+            <label style="grid-column:1/-1">Observation<textarea id="huntObservation" placeholder="What did you observe manually?"></textarea></label>
+            <label style="grid-column:1/-1">Evidence, one item per line<textarea id="huntEvidence" placeholder="Exact headers, response excerpt, request URL"></textarea></label>
+            <label>URL<input id="huntUrl" placeholder="https://in-scope.host/path"></label>
+            <label>Host<input id="huntHost" placeholder="in-scope.host"></label>
+          </div>
+          <label class="check"><input type="checkbox" id="huntCreateDraft"> Create a draft finding only when explicitly requested</label>
+          <div class="form-actions"><button class="btn primary" id="huntTriageBtn">Triage observation</button></div>
+          <div id="huntTriageResult" class="scope-line muted">No triage result yet.</div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>Attack-pattern playbooks</h3><span class="muted">Vaadin · GraphQL · REST · SSO · AI · SPA · source/CI</span></div>
+          <div id="huntPlaybooks" class="list"><div class="empty">Load playbooks to inspect the patterns.</div></div>
         </div>
       </section>
 

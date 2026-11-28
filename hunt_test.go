@@ -1,0 +1,252 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func huntTestState(t *testing.T, host string, exclusions []string) (*State, *Task) {
+	t.Helper()
+	tools := defaultTools()
+	for _, tool := range tools {
+		tool.Enabled = true
+		tool.Detected = true
+		tool.Path = "/usr/bin/" + tool.Binary
+	}
+	task := &Task{
+		ID: "task-hunt", Title: "Hunt task", Target: "https://" + host + "/api/v1",
+		Kind: "url", Status: "planned", Phase: "enumerate",
+		Scope: []string{host}, ToolCalls: []ToolCall{}, Notes: []Note{},
+		Approvals: []*Approval{}, Findings: []string{},
+	}
+	st := &State{
+		Engagement: Engagement{Username: "z7", MaxRPS: 5, HardMode: true, MinRationale: 20,
+			Exclusions: exclusions},
+		Tools: tools, Tasks: []*Task{task}, Traffic: []*TrafficEntry{}, Assets: []*Asset{},
+		Findings: []*Finding{}, Fingerprints: []*Fingerprint{},
+	}
+	return st, task
+}
+
+func TestDefaultHuntPlaybooks(t *testing.T) {
+	book := defaultPlaybooks()
+	if book.Version < 1 || len(book.Patterns) < 7 {
+		t.Fatalf("unexpected playbook file: %+v", book)
+	}
+	want := map[string]bool{
+		"vaadin-ui": false, "graphql-api": false, "rest-json-api": false,
+		"sso-oidc": false, "ai-llm-endpoint": false, "spa-bundles": false,
+		"source-ci": false,
+	}
+	toolNames := map[string]bool{}
+	for _, tool := range defaultTools() {
+		toolNames[tool.Name] = true
+	}
+	for _, pattern := range book.Patterns {
+		if _, ok := want[pattern.ID]; ok {
+			want[pattern.ID] = true
+		}
+		if pattern.ID == "" || pattern.Name == "" || len(pattern.Signals) == 0 || len(pattern.Checks) == 0 {
+			t.Fatalf("incomplete pattern: %+v", pattern)
+		}
+		for _, signal := range pattern.Signals {
+			if _, err := regexp.Compile(signal); err != nil {
+				t.Fatalf("pattern %s has invalid signal %q: %v", pattern.ID, signal, err)
+			}
+		}
+		for _, check := range pattern.Checks {
+			if !toolNames[check.Tool] {
+				t.Fatalf("pattern %s references unregistered tool %s", pattern.ID, check.Tool)
+			}
+			if len(strings.TrimSpace(check.Rationale)) < 20 {
+				t.Fatalf("pattern %s check %s has a too-short rationale", pattern.ID, check.ID)
+			}
+		}
+	}
+	for id, found := range want {
+		if !found {
+			t.Fatalf("required pattern %s is missing", id)
+		}
+	}
+}
+
+func TestHuntAdviceIsScopeBoundAndDedupes(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", []string{"uat.example.test"})
+	task.Notes = append(task.Notes, Note{
+		ID: "note-csp", Author: "tool:csprecon", Kind: "observation",
+		Body: "cdn.third-party.test api.trusted.test", At: now(),
+	})
+	st.Traffic = append(st.Traffic, &TrafficEntry{
+		ID: "traf-1", URL: "https://lab.example.test/api/v1", Method: "GET", Status: 200,
+		Host: "lab.example.test", TaskID: task.ID,
+		ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+		ResponseBody:    `{"id":1}`, At: now(),
+	})
+
+	first, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.Candidates) == 0 || first.Recommendation == nil {
+		t.Fatalf("expected an evidence-backed recommendation: %+v", first)
+	}
+	if len(first.Recommendation.Rationale) < 20 {
+		t.Fatalf("rationale too short: %q", first.Recommendation.Rationale)
+	}
+	for _, candidate := range first.Candidates {
+		for _, v := range candidate.Params {
+			if strings.Contains(v, "third-party.test") || strings.Contains(v, "trusted.test") {
+				t.Fatalf("CSP trust domain leaked into a candidate: %+v", candidate.Params)
+			}
+			if strings.Contains(v, "uat.example.test") || strings.Contains(v, "169.254.169.254") {
+				t.Fatalf("unsafe candidate parameter: %+v", candidate.Params)
+			}
+		}
+	}
+
+	chosen := first.Recommendation
+	task.ToolCalls = append(task.ToolCalls, ToolCall{
+		ID: "call-1", Tool: chosen.Tool, Params: chosen.Params, Status: "proposed", At: now(),
+	})
+	second, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.SkippedDuplicate < 1 {
+		t.Fatalf("expected duplicate suppression: %+v", second)
+	}
+	for _, candidate := range second.Candidates {
+		if candidate.ID == chosen.ID {
+			t.Fatalf("already proposed step was recommended again: %+v", candidate)
+		}
+	}
+}
+
+func TestHuntAdviceSkipsExcludedTraffic(t *testing.T) {
+	st, task := huntTestState(t, "prod.example.test", []string{"uat.example.test"})
+	st.Traffic = append(st.Traffic, &TrafficEntry{
+		ID: "traf-uat", URL: "https://uat.example.test/graphql", Method: "GET", Status: 200,
+		Host: "uat.example.test", ResponseBody: `{"data":{"__schema":{}}}`, At: now(),
+	})
+	resp, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range resp.Candidates {
+		for _, v := range candidate.Params {
+			if strings.Contains(v, "uat.example.test") {
+				t.Fatalf("excluded host suggested: %+v", candidate)
+			}
+		}
+	}
+}
+
+func TestHuntTriageKeepsOriginalityUnknownAndRejectsOutOfScope(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", []string{"uat.example.test"})
+	in := HuntTriageInput{
+		TaskID:      task.ID,
+		Observation: "Origin https://attacker.test was reflected with Access-Control-Allow-Origin and credentials true on an in-scope endpoint.",
+		Evidence:    []string{"Access-Control-Allow-Origin: https://attacker.test"},
+		URL:         "https://lab.example.test/api/v1",
+	}
+	res, err := triageObservation(st, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "candidate" || !res.ScopeOK || res.ReadyToReport {
+		t.Fatalf("unexpected triage result: %+v", res)
+	}
+	if res.Category != "CORS configuration" || res.Originality != "unknown" || len(res.NeedsProof) == 0 {
+		t.Fatalf("triage did not stay impact-focused and honest: %+v", res)
+	}
+	if !strings.Contains(res.OriginalityNote, "make no claim about duplicate status") ||
+		strings.Contains(strings.ToLower(res.OriginalityNote), "non-duplicate") {
+		t.Fatalf("originality note must stay honest: %q", res.OriginalityNote)
+	}
+	if res.DraftCreated || res.Draft != nil {
+		t.Fatal("draft must not be created unless explicitly requested")
+	}
+
+	in.URL = "https://uat.example.test/"
+	res, err = triageObservation(st, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "rejected" || res.ScopeOK || res.DraftCreated {
+		t.Fatalf("excluded asset should be rejected: %+v", res)
+	}
+
+	in.URL = "https://lab.example.test/api/v1"
+	in.CreateDraft = true
+	res, err = triageObservation(st, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.DraftCreated || res.Draft == nil {
+		t.Fatal("explicit draft request should create a draft")
+	}
+	if res.Draft.Status != "draft" || res.Draft.ValidatedBy != "pending" ||
+		res.Draft.Originality != "unknown" || !strings.Contains(res.Draft.ScopeCompliance, "explicitly authorized scope") {
+		t.Fatalf("unsafe draft state: %+v", res.Draft)
+	}
+	if !strings.Contains(res.OriginalityNote, "make no claim about duplicate status") ||
+		strings.Contains(strings.ToLower(res.Draft.Originality), "non-duplicate") {
+		t.Fatal("draft must not claim non-duplicate status")
+	}
+}
+
+func TestQueueHuntAdviceRequiresHumanApproval(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	st.Traffic = append(st.Traffic, &TrafficEntry{
+		ID: "traf-1", URL: "https://lab.example.test/api/v1", Method: "GET", Status: 200,
+		Host: "lab.example.test", TaskID: task.ID,
+		ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+		ResponseBody:    `{"id":1}`, At: now(),
+	})
+	path := filepath.Join(t.TempDir(), "state.json")
+	store, err := NewStore(path, Brand{Name: "AEGIS-7"}, st.Tools)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(st *State) error {
+		st.Engagement = Engagement{Username: "z7", MaxRPS: 5, HardMode: true, MinRationale: 20}
+		st.Tasks = []*Task{task}
+		st.Traffic = []*TrafficEntry{
+			{ID: "traf-1", URL: "https://lab.example.test/api/v1", Method: "GET", Status: 200,
+				Host: "lab.example.test", TaskID: task.ID,
+				ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+				ResponseBody:    `{"id":1}`, At: now()},
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := newServer(store, http.NotFoundHandler(), nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/hunt/advice/queue",
+		strings.NewReader(`{"taskId":"task-hunt"}`))
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != 201 {
+		t.Fatalf("queue status %d: %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		Approval  Approval   `json:"approval"`
+		ToolCall  ToolCall   `json:"toolCall"`
+		Candidate HuntAdvice `json:"candidate"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Approval.Status != "pending" || out.ToolCall.Status != "proposed" {
+		t.Fatalf("hunt step must wait for approval: %+v", out)
+	}
+	if len(out.Candidate.Rationale) < 20 {
+		t.Fatalf("hard-mode rationale too short: %q", out.Candidate.Rationale)
+	}
+}

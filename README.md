@@ -27,6 +27,7 @@ AI is **OpenCode (free / limitless)**. No paid AI dependency, no cloud service, 
 | HITL agent styles + attack-path narrative | Approvals queue, graph + research notes |
 | Copilot explanations, operator-driven requests | Burp AI/MCP overlay, traffic inspector |
 | Research notes with hypothesis/method/limitation | Task notes (`kind: hypothesis`) |
+| Hunter advisor + attack-pattern playbooks + impact triage | Hunt page + `/api/hunt/*` |
 | Benchmark truth: vendor claims untrusted | FireCompass overlay |
 | **Any Linux PATH tool** | Tools Registry — add a binary + argv template |
 | Duplicate reduction | Local fingerprint DB + honest originality statement |
@@ -39,6 +40,7 @@ AI is **OpenCode (free / limitless)**. No paid AI dependency, no cloud service, 
 - **Forbidden-class filter** — IMDS, credential paths, PII walking, DoS flags, block evasion, ATO.
 - **Sensitive-data stop** — never store secrets/PII in notes, traffic, or reports.
 - **No duplicate claims** — private Bugcrowd/HackerOne databases are not accessible.
+- **No guaranteed bugs** — the hunter workflow ranks the best next check; a human still decides whether impact is real.
 
 ---
 
@@ -118,6 +120,37 @@ stdout/stderr captured → assets ingested into graph → note written → log r
 
 High-risk tools always require approval. AEGIS-7 refuses IMDS addresses, credential paths,
 destructive commands, and DoS-style flags.
+
+---
+
+## Hunter workflow
+
+The **Hunt** page (and `/api/hunt/*`) turns saved evidence into one narrow next move at a
+time. It reads task targets, explicit scope, tool outputs, notes, captured traffic and
+assets; it never turns CSP trust domains, wildcard rules or redirect destinations into
+authorized assets. Every suggested argv array is rebuilt through the same `buildArgs`,
+scope, exclusion and hard-mode rationale checks as a manual proposal, then skipped if the
+same tool/parameter pair is already in the task's tool-call history.
+
+Endpoints:
+
+- `GET /api/hunt/playbooks` — embedded attack-pattern library.
+- `GET /api/hunt/advice?taskId=<id>&limit=1..5` — ranked candidates plus a single
+  `recommendation`; omit `taskId` to review all tasks. Default limit is one.
+- `POST /api/hunt/advice/queue` with `{"taskId":"...","candidateId":"..."}` — recomputes
+  the advice and queues the selected candidate through the normal approval gate. It does
+  **not** execute anything.
+- `POST /api/hunt/triage` with `observation`, optional `evidence`, `url`, `host`,
+  `trafficId` and `createDraft` — converts suspicious evidence into an impact-focused
+  candidate. Out-of-scope or excluded assets are rejected. `originality` is always
+  `unknown`, `validatedBy` stays `pending`, and `readyToReport` is always `false`. A draft
+  finding is created **only** when `createDraft` is explicitly true.
+
+Bundled playbooks cover Vaadin/Flow, GraphQL, REST/JSON, SSO/OIDC/SAML, AI/LLM endpoints,
+SPA bundles and source/CI surfaces. Each check is deliberately read-only or minimally
+invasive; authenticated or state-changing ideas still require your own/test account and a
+separate human decision. This is attacker-style reasoning, not autonomous exploitation and
+not a promise that a bug exists.
 
 ---
 
