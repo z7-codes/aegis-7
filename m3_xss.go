@@ -286,7 +286,15 @@ for (const value of found) {
 	for attempt := 0; attempt < 2; attempt++ {
 		attemptArgs := append([]string{}, args...)
 		attemptArgs[4] = "--user-data-dir=" + filepath.Join(dir, fmt.Sprintf("profile-%d", attempt))
-		runCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		// Cold headless Chromium in a constrained container can take longer
+		// than the old 12s deadline before --dump-dom returns. When that
+		// deadline fired, CommandContext sent SIGKILL ("signal: killed") and
+		// the DOM snapshot was empty, so a real execution was downgraded to
+		// SUSPECTED. This is only a ceiling: warm local runs finish in ~2-3s.
+		// Runners without a Chromium binary still fail explicitly in
+		// findChromium; this timeout does not assume a particular kernel
+		// sandbox capability.
+		runCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		cmd := exec.CommandContext(runCtx, binary, attemptArgs...)
 		cmd.Env = append(os.Environ(), "HOME="+dir)
 		out, err = cmd.CombinedOutput()
