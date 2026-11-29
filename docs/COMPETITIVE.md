@@ -79,6 +79,15 @@ positives, zero out-of-scope requests, determinism >= 1, per-command approval,
 no egress, positive verified margin over each comparator, and no unmeasured
 claim. No public "beats/replaces" copy is valid while the verdict is `GATED`.
 
+The automation layer is `combo.go` and `aegis-7 combo`. It converts a scope and
+target into deterministic, phase-tagged argv proposals using the existing tool
+registry, `buildArgs`, `safetyForTask`, and the scope parser. Every step is
+marked `approval_required: true`; `--queue` only writes pending approval rows
+to local state, and execution still requires an operator decision. The same
+preview is available for ingested network targets through
+`POST /api/combo/plan`. This is local workflow convergence, not autonomous
+production exploitation.
+
 ## Where we lose
 
 1. **Five easy seeds remain out of family:** descriptive surfaces without captured request/response evidence for the safe replay path. M3.6 did not rerun the easy suite; 1/6 is the last accepted M3.5 number.

@@ -12,6 +12,14 @@ All routes are JSON. `GET /api/state` returns the full snapshot.
 `POST /api/tools/propose` · `POST /api/tools/run` ·
 `POST /api/tasks/{id}/approvals` · `POST /api/approvals/{id}/decide`
 
+## Convergence and combos
+
+`GET /api/convergence` · `POST /api/combo/plan` (body: `{"targetId":"..."}`)
+
+The convergence report is read-only. The combo endpoint previews a
+deterministic, approval-gated plan for an ingested network target; it does not
+queue approvals or execute tools.
+
 ## Hunt
 
 `GET /api/hunt/playbooks` ·

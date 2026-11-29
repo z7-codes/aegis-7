@@ -80,6 +80,7 @@ are never guessed around.
 | Any Linux PATH tool via argv template | Tools Registry |
 | Local duplicate reduction by fingerprint | Findings, report generation |
 | Deterministic capability-convergence map with evidence-gated verdict | `aegis-7 convergence`, `GET /api/convergence` |
+| Deterministic combo planner with approval-only proposal queue | `aegis-7 combo`, `POST /api/combo/plan` |
 
 ## Safety model
 
@@ -129,6 +130,20 @@ No external tool is contacted or executed. The verdict stays `GATED` unless a
 real head-to-head pilot artifact satisfies the recall, false-positive,
 out-of-scope, approval, determinism, and no-egress thresholds. The same report
 is available read-only at `GET /api/convergence`.
+
+### Combo planner
+
+`aegis-7 combo --scope FILE --target VALUE [--username NAME] [--engagement STATE]
+[--format md|json] [--out FILE]` builds a deterministic plan from a scope and
+target. Every step is an argv array, scope-checked, phase-tagged, and marked
+`approval_required: true`; no command is executed. Add `--queue --data STATE` to
+record the planned steps as pending approval proposals in a local state file.
+The same plan can be previewed for an ingested target with
+`POST /api/combo/plan`.
+
+For HTTP targets, supply `--username` or `--engagement` so identified HTTP
+tools can be rendered. For queuing, the target state file must have the
+engagement username set; the CLI flag only affects the preview plan.
 
 ## API
 

@@ -96,6 +96,8 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 	mux.HandleFunc("GET /api/traffic/analyze", srv.analyzeTraffic)
 	mux.HandleFunc("POST /api/traffic/compare", srv.compareTraffic)
 
+	mux.HandleFunc("POST /api/combo/plan", srv.comboPlanHandler)
+
 	mux.HandleFunc("GET /api/hunt/playbooks", srv.listHuntPlaybooks)
 	mux.HandleFunc("GET /api/hunt/advice", srv.huntAdviceHandler)
 	mux.HandleFunc("POST /api/hunt/advice/queue", srv.queueHuntAdvice)
