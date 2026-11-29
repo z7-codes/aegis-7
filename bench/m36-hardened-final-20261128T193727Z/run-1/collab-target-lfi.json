@@ -1,0 +1,12 @@
+{
+  "id": "59c15287a9858751",
+  "kind": "target",
+  "subdomain": "ab86d68c7cd41cd3.aegis-collab.lab",
+  "run_id": "bench-hardened",
+  "method": "GET",
+  "path": "/oob/aegis-oob-10128b7e4613ed8b",
+  "remote_addr": "172.28.0.3:57048",
+  "source_ip": "172.28.0.3",
+  "user_agent": "Go-http-client/1.1",
+  "time": "2026-11-28T19:36:50.108Z"
+}
