@@ -42,6 +42,13 @@ until `POST /api/approvals/{id}/decide` approves that exact recorded action.
 `POST /api/traffic/{id}/link` · `GET /api/traffic/search?q=&taskId=&limit=` ·
 `GET /api/traffic/analyze?taskId=` · `POST /api/traffic/compare`
 
+`POST /api/traffic/compare` takes `{"a":"<trafficId>","b":"<trafficId>"}` and
+returns a `diff` object with normalized header add/remove/change maps, status
+change flags, JSON field additions/removals, content types, lengths and capped
+body previews. Legacy fields (`statusA`, `headersAdded`, `bodyChanged`, `bodyA`,
+`bodyB`) remain for existing consumers. The endpoint is evidence-only: it sends
+no request and creates no approval.
+
 ## Convergence and combos
 
 `GET /api/convergence` · `POST /api/combo/plan` (body: `{"targetId":"..."}`)

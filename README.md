@@ -117,7 +117,7 @@ Full detail: [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md) and
 ## Tools registry
 
 `tools.json` ships adapters for `subfinder`, `dnsx`, `dig`, `dns-txt`,
-`curl-crtsh`, `httpx`, `ffuf`, `feroxbuster`, `nuclei`, `nmap` (lab-only),
+`dns-cname`, `dns-ns`, `curl-crtsh`, `httpx`, `ffuf`, `feroxbuster`, `nuclei`, `nmap` (lab-only),
 `curl`, `jq`, `python3`, `semgrep`, `trufflehog`, `git`, `whoami`, `uname`,
 `csprecon` and `spikee-generate`, plus the identified-HTTP family (including
 JSON and custom-header GET/HEAD variants) and vault-backed request family.
