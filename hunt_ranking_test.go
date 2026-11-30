@@ -233,3 +233,22 @@ func TestHuntExhaustionRequiresAllSixLenses(t *testing.T) {
 		t.Fatalf("partial lens review must not trigger decay, got %d", penalty)
 	}
 }
+
+func TestHuntValidationRankingBoostsValidatedSurfaces(t *testing.T) {
+	if bonus, hints := huntValidationRanking(nil); bonus != 0 || len(hints) != 0 {
+		t.Fatalf("nil surface must not be boosted: bonus=%d hints=%v", bonus, hints)
+	}
+	surface := &huntSurface{ValidatorRules: []string{
+		"cors-credentialed-origin-reflection: CORS misconfiguration",
+		"open-redirect-location-echo: Open redirect",
+		"database-error-disclosure: SQL error disclosure",
+		"directory-listing-title: Directory listing",
+	}}
+	bonus, hints := huntValidationRanking(surface)
+	if bonus != 20 {
+		t.Fatalf("bonus = %d, want 20", bonus)
+	}
+	if len(hints) != 3 || !strings.HasPrefix(hints[0], "validated-evidence:") {
+		t.Fatalf("unexpected validation hints: %v", hints)
+	}
+}

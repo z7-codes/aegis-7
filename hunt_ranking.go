@@ -246,3 +246,22 @@ func huntExhaustionRanking(st *State, taskID, surface string) (int, []string) {
 	}
 	return 0, nil
 }
+
+// huntValidationRanking turns deterministic verdicts from captured traffic into
+// a ranking signal only. A validator candidate never authorizes a request and
+// never changes a finding's validatedBy state; it simply keeps evidence-backed
+// surfaces ahead of unvalidated noise in the advisor's shortlist.
+func huntValidationRanking(surface *huntSurface) (int, []string) {
+	if surface == nil || len(surface.ValidatorRules) == 0 {
+		return 0, nil
+	}
+	bonus := 5 * len(surface.ValidatorRules)
+	hints := []string{}
+	for _, rule := range surface.ValidatorRules {
+		hints = append(hints, "validated-evidence:"+rule)
+		if len(hints) == 3 {
+			break
+		}
+	}
+	return bonus, hints
+}

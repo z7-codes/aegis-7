@@ -632,3 +632,47 @@ func TestHuntHostHeaderRequiresExplicitAllowFlag(t *testing.T) {
 		t.Fatalf("approval card must show the Host header: %q", out.Approval.Action)
 	}
 }
+
+func TestHuntAdviceCarriesTrafficValidationEvidence(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	target := "https://lab.example.test/api/v1"
+	st.Traffic = append(st.Traffic, &TrafficEntry{
+		ID:              "traf-cors",
+		URL:             target,
+		Method:          http.MethodGet,
+		Status:          200,
+		Host:            "lab.example.test",
+		TaskID:          task.ID,
+		RequestHeaders:  map[string]string{"Origin": "https://evil.example"},
+		ResponseHeaders: map[string]string{"Content-Type": "application/json", "Access-Control-Allow-Origin": "https://evil.example", "Access-Control-Allow-Credentials": "true"},
+		ResponseBody:    `{"id":1}`,
+		At:              now(),
+	})
+	resp, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, candidate := range resp.Candidates {
+		if candidate.Surface != target {
+			continue
+		}
+		for _, rule := range candidate.ValidationRules {
+			if strings.Contains(rule, "cors-credentialed-origin-reflection") {
+				found = true
+			}
+		}
+		hasHint := false
+		for _, hint := range candidate.Hints {
+			if strings.HasPrefix(hint, "validated-evidence:") {
+				hasHint = true
+			}
+		}
+		if found && !hasHint {
+			t.Fatalf("validation rule was attached without a ranking hint: %+v", candidate)
+		}
+	}
+	if !found {
+		t.Fatalf("validator evidence did not reach hunt advice: %+v", resp.Candidates)
+	}
+}

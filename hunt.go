@@ -60,20 +60,21 @@ type huntEvidence struct {
 }
 
 type huntSurface struct {
-	TaskID    string         `json:"taskId"`
-	TaskTitle string         `json:"taskTitle,omitempty"`
-	Kind      string         `json:"kind"`
-	Value     string         `json:"value"`
-	URL       string         `json:"url,omitempty"`
-	Query     string         `json:"query,omitempty"`
-	BaseURL   string         `json:"baseUrl,omitempty"`
-	Scheme    string         `json:"-"`
-	Host      string         `json:"host,omitempty"`
-	LocalPath string         `json:"localPath,omitempty"`
-	Evidence  []huntEvidence `json:"evidence"`
-	Text      string         `json:"-"`
-	Shape     string         `json:"-"`
-	Score     int            `json:"-"`
+	TaskID         string         `json:"taskId"`
+	TaskTitle      string         `json:"taskTitle,omitempty"`
+	Kind           string         `json:"kind"`
+	Value          string         `json:"value"`
+	URL            string         `json:"url,omitempty"`
+	Query          string         `json:"query,omitempty"`
+	BaseURL        string         `json:"baseUrl,omitempty"`
+	Scheme         string         `json:"-"`
+	Host           string         `json:"host,omitempty"`
+	LocalPath      string         `json:"localPath,omitempty"`
+	Evidence       []huntEvidence `json:"evidence"`
+	Text           string         `json:"-"`
+	Shape          string         `json:"-"`
+	ValidatorRules []string       `json:"-"`
+	Score          int            `json:"-"`
 }
 
 type HuntEvidenceCounts struct {
@@ -104,25 +105,26 @@ type HuntHypothesis struct {
 }
 
 type HuntAdvice struct {
-	ID           string            `json:"id"`
-	TaskID       string            `json:"taskId"`
-	TaskTitle    string            `json:"taskTitle,omitempty"`
-	Surface      string            `json:"surface"`
-	PatternID    string            `json:"patternId"`
-	PatternName  string            `json:"patternName"`
-	CheckID      string            `json:"checkId"`
-	Tool         string            `json:"tool"`
-	ToolDetected bool              `json:"toolDetected"`
-	Params       map[string]string `json:"params"`
-	Rationale    string            `json:"rationale"`
-	Expected     string            `json:"expected"`
-	Requires     string            `json:"requires,omitempty"`
-	Evidence     []huntEvidence    `json:"evidence"`
-	Hints        []string          `json:"hints,omitempty"`
-	OracleID     string            `json:"oracle_id,omitempty"`
-	Identity     string            `json:"identity,omitempty"`
-	SurfaceScore float64           `json:"surface_score,omitempty"`
-	Score        int               `json:"score"`
+	ID              string            `json:"id"`
+	TaskID          string            `json:"taskId"`
+	TaskTitle       string            `json:"taskTitle,omitempty"`
+	Surface         string            `json:"surface"`
+	PatternID       string            `json:"patternId"`
+	PatternName     string            `json:"patternName"`
+	CheckID         string            `json:"checkId"`
+	Tool            string            `json:"tool"`
+	ToolDetected    bool              `json:"toolDetected"`
+	Params          map[string]string `json:"params"`
+	Rationale       string            `json:"rationale"`
+	Expected        string            `json:"expected"`
+	Requires        string            `json:"requires,omitempty"`
+	Evidence        []huntEvidence    `json:"evidence"`
+	Hints           []string          `json:"hints,omitempty"`
+	ValidationRules []string          `json:"validationRules,omitempty"`
+	OracleID        string            `json:"oracle_id,omitempty"`
+	Identity        string            `json:"identity,omitempty"`
+	SurfaceScore    float64           `json:"surface_score,omitempty"`
+	Score           int               `json:"score"`
 }
 
 type HuntAdviceResponse struct {
@@ -661,6 +663,12 @@ func collectHuntSurfaces(st *State, taskID string) *huntSurfaceIndex {
 		}
 	}
 
+	validationRulesByTraffic := map[string][]string{}
+	for _, verdict := range validateCapturedTraffic(st.Traffic).Verdicts {
+		for _, trafficID := range verdict.TrafficIDs {
+			validationRulesByTraffic[trafficID] = append(validationRulesByTraffic[trafficID], verdict.Rule+": "+verdict.Class)
+		}
+	}
 	for _, entry := range st.Traffic {
 		if taskID != "" && entry.TaskID != "" && entry.TaskID != taskID {
 			continue
@@ -688,6 +696,7 @@ func collectHuntSurfaces(st *State, taskID string) *huntSurfaceIndex {
 			surface := idx.add(task, st, task.Kind, entry.URL, "traffic:"+entry.ID, detail)
 			if surface != nil {
 				surface.Shape = huntResponseShape(entry.ResponseBody)
+				surface.ValidatorRules = append(surface.ValidatorRules, validationRulesByTraffic[entry.ID]...)
 			}
 			body := truncate(redactSecrets(entry.ResponseBody), 1200)
 			headers := []string{}
@@ -945,8 +954,10 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 		}
 		graphBonus, graphHints := huntGraphRanking(surface, graphSignatures)
 		exhaustionPenalty, exhaustionHints := huntExhaustionRanking(st, taskID, surface.Value)
+		validationBonus, validationHints := huntValidationRanking(surface)
 		hints = append(hints, graphHints...)
 		hints = append(hints, exhaustionHints...)
+		hints = append(hints, validationHints...)
 		for _, pattern := range book.Patterns {
 			signals := matchHuntPattern(pattern, surface.Text)
 			if len(signals) == 0 {
@@ -1006,25 +1017,26 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 					}
 				}
 				candidates = append(candidates, HuntAdvice{
-					ID:           signature[:16],
-					TaskID:       task.ID,
-					TaskTitle:    task.Title,
-					Surface:      surface.Value,
-					PatternID:    pattern.ID,
-					PatternName:  pattern.Name,
-					CheckID:      check.ID,
-					Tool:         def.Name,
-					ToolDetected: def.Detected,
-					Params:       redactSecretsMap(params),
-					Rationale:    redactSecrets(rationale),
-					Expected:     redactSecrets(check.Expected),
-					Requires:     redactSecrets(check.Requires),
-					Evidence:     evidence,
-					Hints:        append([]string{}, hints...),
-					OracleID:     hypothesis.OracleID,
-					Identity:     hypothesis.Identity,
-					SurfaceScore: hypothesis.SurfaceScore,
-					Score:        surface.Score + patternScore + check.Score + hintBonus + authzBonus + graphBonus + exhaustionPenalty,
+					ID:              signature[:16],
+					TaskID:          task.ID,
+					TaskTitle:       task.Title,
+					Surface:         surface.Value,
+					PatternID:       pattern.ID,
+					PatternName:     pattern.Name,
+					CheckID:         check.ID,
+					Tool:            def.Name,
+					ToolDetected:    def.Detected,
+					Params:          redactSecretsMap(params),
+					Rationale:       redactSecrets(rationale),
+					Expected:        redactSecrets(check.Expected),
+					Requires:        redactSecrets(check.Requires),
+					Evidence:        evidence,
+					Hints:           append([]string{}, hints...),
+					ValidationRules: append([]string{}, surface.ValidatorRules...),
+					OracleID:        hypothesis.OracleID,
+					Identity:        hypothesis.Identity,
+					SurfaceScore:    hypothesis.SurfaceScore,
+					Score:           surface.Score + patternScore + check.Score + hintBonus + authzBonus + graphBonus + exhaustionPenalty + validationBonus,
 				})
 			}
 		}
