@@ -108,10 +108,11 @@ Full detail: [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md) and
 - **Branch state.** `m3` is ahead of `main` and is not merged. The merge is a
   release decision requiring operator sign-off. Benchmark results and the caveats
   here describe `m3`, not the default branch.
-- **Bracketed IPv6 with a port.** `hostFromValue` currently truncates a value such
-  as `[2001:db8::1]:8080` at the first colon inside the brackets. Fixing it
-  changes scope parsing and needs explicit sign-off; do not rely on that form for
-  scope decisions until it is addressed.
+- **IPv6 host notation.** Bracketed IPv6 literals with an optional port (for
+  example `[2001:db8::1]:8080`) are normalized correctly. A bare, unbracketed
+  IPv6 address used as an exact scope or exclusion rule is still split at the
+  first colon; write it in bracketed form or as a CIDR rule such as
+  `2001:db8::1/128`.
 
 ## Tools registry
 
