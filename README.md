@@ -98,6 +98,21 @@ are never guessed around.
 Full detail: [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md) and
 [`docs/SCOPE-MODEL.md`](docs/SCOPE-MODEL.md).
 
+## Known caveats
+
+- **Chromium XSS proof ceiling.** `confirmXSS` gives headless Chromium a 45 s
+  deadline. An earlier 12 s deadline produced a failure that was not reproduced
+  when reverted, so the root cause is unconfirmed. The larger bound is a ceiling,
+  not a proven fix; XSS-class verdicts obtained while that question is open stay
+  provisional.
+- **Branch state.** `m3` is ahead of `main` and is not merged. The merge is a
+  release decision requiring operator sign-off. Benchmark results and the caveats
+  here describe `m3`, not the default branch.
+- **Bracketed IPv6 with a port.** `hostFromValue` currently truncates a value such
+  as `[2001:db8::1]:8080` at the first colon inside the brackets. Fixing it
+  changes scope parsing and needs explicit sign-off; do not rely on that form for
+  scope decisions until it is addressed.
+
 ## Tools registry
 
 `tools.json` ships adapters for `subfinder`, `dnsx`, `dig`, `curl-crtsh`,

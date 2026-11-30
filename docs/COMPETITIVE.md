@@ -3,7 +3,8 @@
 **Measurement date:** 2026-11-28 (UTC)<br>
 **Measured build:** branch `m3`, on top of the six brand/CI commits (`60892aa`); M3.6 changes measured before commit<br>
 **Command shape:** `aegis bench --suite easy|hardened --runs 3 --seed 1337 --profile safe --no-boot --keep-up --provision --allow-state-change --out bench/<timestamp>/`<br>
-**Boundary:** local, pinned Docker targets only. No production targets, no paid API, no cloud, no competitor-result claims.
+**Boundary:** local, pinned Docker targets only. No production targets, no paid API, no cloud, no competitor-result claims.<br>
+**Branch state:** `m3` is ahead of `main` and is not merged; these results are not claims about the default branch.
 
 Full scorecards, OOB evidence paths and per-seed diagnosis are in `docs/M3-RESULTS.md`.
 
@@ -93,7 +94,7 @@ production exploitation.
 1. **Five easy seeds remain out of family:** descriptive surfaces without captured request/response evidence for the safe replay path. M3.6 did not rerun the easy suite; 1/6 is the last accepted M3.5 number.
 2. **No public-competitor comparison is claimed.** XBOW, Penligent, RedCell and similar products were not run. There is no defensible head-to-head number. A perfect self-graded lab score is not external recall.
 3. **Lab fidelity is bounded.** Hardened SQLi/LFI markers are simulations; SSRF/LFI VERIFIED rests on real callbacks to the local collaborator, not a cloud metadata read or host file disclosure. Auth-bypass uses the lab's explicit header/debug switches; race uses the lab's deliberate read-modify-write delay.
-4. **XSS confirmation renders captured responses locally** in headless Chromium with a proof event; it is not a full authenticated navigation with the target's CSP.
+4. **XSS confirmation renders captured responses locally** in headless Chromium with a proof event; it is not a full authenticated navigation with the target's CSP. The render deadline is 45 s; the earlier 12 s failure was not reproduced on revert, so the root cause is unconfirmed and XSS-class verdicts remain provisional until it is established.
 5. **Timing and chain rules are conservative.** Timing needs five clean baseline samples and 3/3 calibrated hits; chain needs two distinct artifacts. Race needs a one-use control plus two independent overlapping rounds.
 6. **The safe profile is the only bench profile.** `--autopilot` is rejected. Production targets remain HITL. Any claim of fully autonomous production exploitation would be out of scope.
 
