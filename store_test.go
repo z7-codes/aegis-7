@@ -141,6 +141,85 @@ func TestBuildArgsIdentifiedGETStatusDoesNotDisplayBody(t *testing.T) {
 	}
 }
 
+func TestDNSTXTAdapterIsScopeBound(t *testing.T) {
+	var tool *ToolDef
+	for _, candidate := range defaultTools() {
+		if candidate.Name == "dns-txt" {
+			tool = candidate
+			break
+		}
+	}
+	if tool == nil {
+		t.Fatal("dns-txt tool not registered")
+	}
+	if tool.Binary != "dig" || tool.NeedsApproval || !tool.Enabled {
+		t.Fatalf("dns-txt adapter must be enabled, low risk and argv-only: %+v", tool)
+	}
+	params := map[string]string{"domain": "esa.int"}
+	args, err := buildArgs(tool, params, &Task{}, Engagement{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(args, " "), "dig +short TXT esa.int"; got != want {
+		t.Fatalf("unexpected dns-txt argv: %q, want %q", got, want)
+	}
+	if err := checkSafety(args, params, []string{"esa.int"}, nil); err != nil {
+		t.Fatalf("in-scope TXT lookup rejected: %v", err)
+	}
+	for _, c := range []struct{ domain, wantErr string }{
+		{"third.party.test", "out of scope"},
+		{"169.254.169.254", "safety policy"},
+	} {
+		p := map[string]string{"domain": c.domain}
+		argv := []string{"dig", "+short", "TXT", c.domain}
+		err := checkSafety(argv, p, []string{"esa.int"}, nil)
+		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+			t.Errorf("dns-txt %q: expected error containing %q, got %v", c.domain, c.wantErr, err)
+		}
+	}
+}
+
+func TestIdentifiedJSONGETAdapter(t *testing.T) {
+	var tool *ToolDef
+	for _, candidate := range defaultTools() {
+		if candidate.Name == "http-get-identified-json" {
+			tool = candidate
+			break
+		}
+	}
+	if tool == nil {
+		t.Fatal("http-get-identified-json tool not registered")
+	}
+	if tool.Binary != "curl" || tool.NeedsApproval || !tool.Enabled {
+		t.Fatalf("JSON GET adapter must be enabled, low risk and argv-only: %+v", tool)
+	}
+	params := map[string]string{"url": "https://www.esa.int/api"}
+	if _, err := buildArgs(tool, params, &Task{}, Engagement{}); err == nil ||
+		!strings.Contains(err.Error(), "engagement username") {
+		t.Fatalf("JSON GET must require an engagement username, got %v", err)
+	}
+	args, err := buildArgs(tool, params, &Task{}, Engagement{Username: "z7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"-A Intigriti-z7", "-H X-Intigriti-Username: z7", "-H Accept: application/json",
+		"--max-time 20", "https://www.esa.int/api",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("JSON GET argv missing %q: %s", want, joined)
+		}
+	}
+	if err := checkSafety(args, params, []string{"www.esa.int"}, nil); err != nil {
+		t.Fatalf("in-scope JSON GET rejected: %v", err)
+	}
+	if err := checkSafety(args, map[string]string{"url": "https://third.party.test/api"},
+		[]string{"www.esa.int"}, nil); err == nil || !strings.Contains(err.Error(), "out of scope") {
+		t.Fatalf("out-of-scope JSON GET should be blocked, got %v", err)
+	}
+}
+
 func TestBundledCSPAndSpikeeTools(t *testing.T) {
 	bundled := defaultTools()
 	byName := make(map[string]*ToolDef, len(bundled))
