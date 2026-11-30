@@ -38,8 +38,8 @@ async function api(path, method = 'GET', body) {
 function toast(msg, bad = false) {
   const el = $('#toast');
   el.textContent = msg;
-  el.style.borderColor = bad ? 'var(--danger)' : 'var(--accent)';
-  el.style.color = bad ? 'var(--danger)' : 'var(--accent)';
+  el.style.borderColor = bad ? 'var(--crimson-live)' : 'var(--chrome)';
+  el.style.color = bad ? 'var(--crimson-live)' : 'var(--chrome)';
   el.classList.add('show');
   motionIn(el, 12);
   clearTimeout(toast.t);
@@ -268,7 +268,7 @@ function renderTaskDetail(t) {
   if (taskTab === 'notes') {
     body.innerHTML = notes.slice().reverse().map(n => `<div class="note"><div class="nhead"><span>${esc(n.kind)} · ${esc(n.author)}</span><span>${time(n.at)}</span></div><div class="nbody">${esc(n.body)}</div></div>`).join('') || '<div class="empty">No notes recorded.</div>';
   } else if (taskTab === 'calls') {
-    body.innerHTML = calls.slice().reverse().map(c => `<div class="note" style="border-color:${c.risk==='high'?'var(--danger)':c.risk==='medium'?'var(--warn)':'var(--accent)'}">
+    body.innerHTML = calls.slice().reverse().map(c => `<div class="note" style="border-color:${c.risk==='high'?'var(--crimson-live)':c.risk==='medium'?'var(--warn)':'var(--chrome)'}">
       <div class="nhead"><span>${esc(c.tool)} · ${tag(c.status, c.status==='done'?'ok':c.status==='proposed'?'warn':'')} ${tag(c.risk,c.risk)}</span><span>${time(c.at)} ${c.durationMs?`· ${c.durationMs}ms`:''}</span></div>
       <pre class="code">$ ${esc(c.command)}</pre>
       ${c.rationale?`<div class="nbody" style="margin-top:7px">why: ${esc(c.rationale)}</div>`:''}
@@ -277,7 +277,7 @@ function renderTaskDetail(t) {
     </div>`).join('') || '<div class="empty">No tool calls. Propose one — it will wait for approval.</div>';
     $$('[data-decide]', body).forEach(b => b.onclick = () => decide(b.dataset.decide, b.dataset.choice));
   } else if (taskTab === 'approvals') {
-    body.innerHTML = approvals.slice().reverse().map(a => `<div class="note" style="border-color:${a.status==='approved'?'var(--accent)':a.status==='rejected'?'var(--danger)':'var(--warn)'}">
+    body.innerHTML = approvals.slice().reverse().map(a => `<div class="note" style="border-color:${a.status==='approved'?'var(--ok)':a.status==='rejected'?'var(--crimson-live)':'var(--warn)'}">
       <div class="nhead"><span>${esc(a.title)} · ${esc(a.status)}</span><span>${time(a.requestedAt)}</span></div>
       <pre class="code">${esc(a.action)}</pre>
       <div class="nbody">${esc(a.rationale||'')}</div>
@@ -388,7 +388,7 @@ function renderTargets() {
 function showTargetResult(label, data) {
   const t = data.target || data;
   const plans = (t.playbook || []).map(p => `${p.tool} (${Object.keys(p.params || {}).join(', ') || 'no params'})`).join(' · ') || 'none';
-  const errors = (data.errors || []).length ? `<br><span style="color:var(--danger)">${esc(data.errors.join('; '))}</span>` : '';
+  const errors = (data.errors || []).length ? `<br><span style="color:var(--crimson-live)">${esc(data.errors.join('; '))}</span>` : '';
   $('#targetResult').innerHTML = `<strong>${esc(label)}</strong> · ${esc(t.kind || 'unknown')} · scope: ${esc((t.scope || []).join(', '))}<br>
     <span class="muted">value: ${esc(t.value || '')}</span><br>
     <span class="muted">plan: ${esc(plans)}</span>${errors}`;
