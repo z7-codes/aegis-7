@@ -203,6 +203,7 @@ type ToolDef struct {
 	ArgsTemplate  []string `json:"argsTemplate"`
 	Enabled       bool     `json:"enabled"`
 	Detected      bool     `json:"detected"`
+	Pack          string   `json:"pack,omitempty"`
 	Path          string   `json:"path,omitempty"`
 }
 

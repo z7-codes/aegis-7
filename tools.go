@@ -25,6 +25,9 @@ func defaultTools() []*ToolDef {
 	if err := json.Unmarshal(defaultToolsJSON, &tools); err != nil {
 		return []*ToolDef{}
 	}
+	for _, pack := range defaultToolPacks() {
+		tools = append(tools, pack.Tools...)
+	}
 	return tools
 }
 
