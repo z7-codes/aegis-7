@@ -690,6 +690,10 @@ func (s *Server) addTool(w http.ResponseWriter, r *http.Request) {
 	if t.Category == "" {
 		t.Category = "custom"
 	}
+	if err := validateToolDefinition(&t); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
 	t.Enabled = true
 	if p, err := exec.LookPath(t.Binary); err == nil {
 		t.Detected, t.Path = true, p
