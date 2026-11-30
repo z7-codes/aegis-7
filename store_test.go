@@ -37,6 +37,15 @@ func TestHostInScope(t *testing.T) {
 	if hostInScope("github.com", []string{"source:https://github.com/ESA"}, nil) {
 		t.Error("a source-code scope rule must not authorize generic web requests")
 	}
+	bracketed := map[string]string{"host": "[2001:db8::1]:8080"}
+	argv := []string{"nmap", "[2001:db8::1]:8080"}
+	if err := checkSafety(argv, bracketed, []string{"2001:db8::/32"}, nil); err != nil {
+		t.Errorf("a bracketed IPv6 literal with a port must match its CIDR scope: %v", err)
+	}
+	if err := checkSafety(argv, bracketed, []string{"2001:db8::/32"}, []string{"[2001:db8::1]"}); err == nil ||
+		!strings.Contains(err.Error(), "excluded by program rules") {
+		t.Errorf("an excluded IPv6 address must stay excluded when written with brackets and a port: %v", err)
+	}
 }
 
 func TestCheckSafetyBlocksIMDSAndOutOfScope(t *testing.T) {
@@ -122,14 +131,12 @@ func TestCappedWriterTruncation(t *testing.T) {
 }
 
 func TestHostFromValueNormalization(t *testing.T) {
-	// Known limitation, deliberately not asserted here: a bracketed IPv6
-	// address with a port (for example "[2001:db8::1]:8080") is truncated at
-	// the first colon inside the brackets. Fixing it changes scope parsing and
-	// requires explicit operator sign-off, so it is tracked separately rather
-	// than encoded as current expected behavior in this coverage commit.
 	for _, c := range []struct{ input, want string }{
 		{"https://www.ESA.int:8443/api", "www.esa.int"},
 		{"https://user:pass@evil.test/path", "evil.test"},
+		{"https://[2001:DB8::1]:8080/api", "2001:db8::1"},
+		{"[2001:db8::1]:8080", "2001:db8::1"},
+		{"[2001:db8::1]", "2001:db8::1"},
 		{"10.0.0.5", "10.0.0.5"},
 		{"", ""},
 	} {

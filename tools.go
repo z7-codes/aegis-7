@@ -171,6 +171,14 @@ func hostFromValue(v string) string {
 			return strings.ToLower(u.Hostname())
 		}
 	}
+	// A bracketed IPv6 literal may carry a port after the closing bracket.
+	// Strip the brackets before the generic colon splitter so the colons in
+	// the address are not mistaken for a port separator.
+	if strings.HasPrefix(v, "[") {
+		if i := strings.Index(v, "]"); i > 0 {
+			return strings.ToLower(v[1:i])
+		}
+	}
 	if i := strings.IndexAny(v, "/:?"); i > 0 {
 		v = v[:i]
 	}
