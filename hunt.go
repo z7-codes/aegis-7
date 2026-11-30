@@ -72,6 +72,7 @@ type huntSurface struct {
 	LocalPath string         `json:"localPath,omitempty"`
 	Evidence  []huntEvidence `json:"evidence"`
 	Text      string         `json:"-"`
+	Shape     string         `json:"-"`
 	Score     int            `json:"-"`
 }
 
@@ -684,7 +685,10 @@ func collectHuntSurfaces(st *State, taskID string) *huntSurfaceIndex {
 			if len(task.Scope) == 0 {
 				continue
 			}
-			idx.add(task, st, task.Kind, entry.URL, "traffic:"+entry.ID, detail)
+			surface := idx.add(task, st, task.Kind, entry.URL, "traffic:"+entry.ID, detail)
+			if surface != nil {
+				surface.Shape = huntResponseShape(entry.ResponseBody)
+			}
 			body := truncate(redactSecrets(entry.ResponseBody), 1200)
 			headers := []string{}
 			for k, v := range entry.ResponseHeaders {
@@ -877,6 +881,7 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 	resp.EvidenceReviewed = idx.counts
 	var authzByKey map[string]HuntHypothesis
 	resp.Hypotheses, authzByKey = huntAuthzHypotheses(st, taskID)
+	graphSignatures := huntBuildGraphSignatures(st)
 	if idx.counts.Surfaces == 0 {
 		return resp, nil
 	}
@@ -938,6 +943,10 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 		if hasHypothesis {
 			authzBonus = int(hypothesis.SurfaceScore*10 + 0.5)
 		}
+		graphBonus, graphHints := huntGraphRanking(surface, graphSignatures)
+		exhaustionPenalty, exhaustionHints := huntExhaustionRanking(st, taskID, surface.Value)
+		hints = append(hints, graphHints...)
+		hints = append(hints, exhaustionHints...)
 		for _, pattern := range book.Patterns {
 			signals := matchHuntPattern(pattern, surface.Text)
 			if len(signals) == 0 {
@@ -1015,7 +1024,7 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 					OracleID:     hypothesis.OracleID,
 					Identity:     hypothesis.Identity,
 					SurfaceScore: hypothesis.SurfaceScore,
-					Score:        surface.Score + patternScore + check.Score + hintBonus + authzBonus,
+					Score:        surface.Score + patternScore + check.Score + hintBonus + authzBonus + graphBonus + exhaustionPenalty,
 				})
 			}
 		}
