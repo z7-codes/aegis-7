@@ -36,11 +36,26 @@ it directly.
 Approval-gated work returns `201` with the approval row; no command executes
 until `POST /api/approvals/{id}/decide` approves that exact recorded action.
 
+`tools.json` and `tools_packs.json` together expose 88 argv-only adapters. A
+bundled pack is accepted only if every tool passes the same placeholder,
+forbidden-argument, risk and approval checks as a custom tool, stays at
+low/medium risk and under 180 seconds, and does not duplicate an existing name.
+Pack tools carry a `pack` field for provenance; `POST /api/tools` still validates
+operator-added definitions at the boundary.
+
 ## Assets and traffic
 
 `POST /api/assets/sync` · `GET /api/assets` · `POST /api/traffic` ·
 `POST /api/traffic/{id}/link` · `GET /api/traffic/search?q=&taskId=&limit=` ·
-`GET /api/traffic/analyze?taskId=` · `POST /api/traffic/compare`
+`GET /api/traffic/analyze?taskId=` · `POST /api/traffic/compare` ·
+`POST /api/traffic/validate`
+
+`POST /api/traffic/validate` takes `{"taskId":"...","ids":["..."]}` (either
+filter is optional) and returns deterministic `verdicts` for already-captured
+traffic. Rules cover credentialed CORS origin reflection, external-URL open
+redirects, verbatim script marker reflection, database error disclosure and
+directory-index titles. Verdicts are `candidate` or `needs-review`; they never
+create a finding, change `validatedBy`, or send a request.
 
 `POST /api/traffic/compare` takes `{"a":"<trafficId>","b":"<trafficId>"}` and
 returns a `diff` object with normalized header add/remove/change maps, status
@@ -63,6 +78,11 @@ queue approvals or execute tools.
 `GET /api/hunt/advice?taskId=&limit=1..5` ·
 `POST /api/hunt/advice/queue` ·
 `POST /api/hunt/triage`
+
+Advice candidates may include `validationRules` and matching `hints` when the
+underlying surface came from traffic with a deterministic validator verdict.
+That signal changes ranking only; scope, exclusions, rationale and the human
+approval gate are unchanged.
 
 ## Findings and reports
 

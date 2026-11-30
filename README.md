@@ -76,6 +76,8 @@ are never guessed around.
 | Whitebox source evidence (`semgrep`, `trufflehog`, `git`) | Tools registry |
 | `validatedBy: human` gate on findings | Findings page |
 | Hunter advisor + attack-pattern playbooks + impact triage | Hunt page, `/api/hunt/*` |
+| Deterministic traffic validators with evidence-only verdicts | `/api/traffic/validate` |
+| Validated tool packs: 88 argv-only adapters | Tools Registry, `tools_packs.json` |
 | Authenticated testing via credential vault | `/api/auth`, session and bearer tools |
 | Any Linux PATH tool via argv template | Tools Registry |
 | Local duplicate reduction by fingerprint | Findings, report generation |
@@ -116,11 +118,18 @@ Full detail: [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md) and
 
 ## Tools registry
 
-`tools.json` ships adapters for `subfinder`, `dnsx`, `dig`, `dns-txt`,
+`tools.json` ships 48 adapters for `subfinder`, `dnsx`, `dig`, `dns-txt`,
 `dns-cname`, `dns-ns`, `curl-crtsh`, `httpx`, `ffuf`, `feroxbuster`, `nuclei`, `nmap` (lab-only),
 `curl`, `jq`, `python3`, `semgrep`, `trufflehog`, `git`, `whoami`, `uname`,
 `csprecon` and `spikee-generate`, plus the identified-HTTP family (including
 JSON and custom-header GET/HEAD variants) and vault-backed request family.
+
+`tools_packs.json` adds 40 more read-only adapters in five validated packs:
+passive DNS/whois, web GET/HEAD/OPTIONS, local source analyzers, binary
+inspection, and connected-device inspection. Packs are not trusted by name: each
+tool must pass the same argv/placeholder/forbidden-argument contract as a custom
+tool, stay low/medium risk and under 180 seconds, and avoid duplicate names.
+Every adapter records its `pack` provenance. The registry now exposes 88 tools.
 
 Add anything else from the Tools Registry page:
 
