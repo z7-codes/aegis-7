@@ -6,6 +6,18 @@ const time = v => v ? String(v).replace('T',' ').replace('Z','') : '—';
 const short = (v, n = 90) => { const s = String(v ?? ''); return s.length > n ? s.slice(0, n) + '…' : s; };
 const lines = v => String(v ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 
+/* Motion (vanilla Motion / Framer team) — cosmetic only, never gates functionality. */
+const MOTION = window.Motion || null;
+const REDUCED = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+function motionIn(el, rise = 8) {
+  if (!el || !MOTION || REDUCED) return;
+  try {
+    MOTION.animate(el,
+      { opacity: [0, 1], transform: [`translateY(${rise}px)`, 'translateY(0px)'] },
+      { duration: 0.24, easing: 'ease-out' });
+  } catch (_) { /* animation is cosmetic; ignore */ }
+}
+
 let S = { meta:{brand:{}}, targets:[], tasks:[], findings:[], assets:[], traffic:[], agents:[], logs:[], tools:[], approvals:[] };
 let H = { taskId:'', limit:'1', advice:null, triage:null, playbooks:null,
           form:{observation:'', evidence:'', url:'', host:'', createDraft:false} };
@@ -29,6 +41,7 @@ function toast(msg, bad = false) {
   el.style.borderColor = bad ? 'var(--danger)' : 'var(--accent)';
   el.style.color = bad ? 'var(--danger)' : 'var(--accent)';
   el.classList.add('show');
+  motionIn(el, 12);
   clearTimeout(toast.t);
   toast.t = setTimeout(() => el.classList.remove('show'), 3200);
 }
@@ -68,6 +81,7 @@ function setView(v) {
   $('#viewTitle').textContent = VIEWS[v][0];
   $('#viewSub').textContent = VIEWS[v][1];
   render();
+  motionIn($('.view.active'), 10);
 }
 
 async function load() {

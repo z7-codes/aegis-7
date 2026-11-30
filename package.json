@@ -1,0 +1,13 @@
+{
+  "name": "aegis7-console-ui",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Vendored Motion (Framer team) library for the AEGIS-7 vanilla-JS operator console",
+  "devDependencies": {
+    "motion": "14.14.0"
+  },
+  "scripts": {
+    "install:motion": "npm install --no-audit --no-fund",
+    "vendor:motion": "node -e \"require('fs').copyFileSync('node_modules/motion/dist/motion.js','static/vendor/motion.js')\""
+  }
+}
