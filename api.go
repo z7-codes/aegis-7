@@ -1386,36 +1386,20 @@ func (s *Server) compareTraffic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	added, removed, changed := map[string]string{}, map[string]string{}, map[string]string{}
-	keys := map[string]bool{}
-	for k := range a.ResponseHeaders {
-		keys[strings.ToLower(k)] = true
+	diff, err := diffCapturedTraffic(a, b)
+	if err != nil {
+		apiError(w, 500, err.Error())
+		return
 	}
-	for k := range b.ResponseHeaders {
-		keys[strings.ToLower(k)] = true
-	}
-	for k := range keys {
-		va, vb := headerCI(a.ResponseHeaders, k), headerCI(b.ResponseHeaders, k)
-		if va == vb {
-			continue
-		}
-		switch {
-		case va == "":
-			added[k] = vb
-		case vb == "":
-			removed[k] = va
-		default:
-			changed[k] = va + " => " + vb
-		}
-	}
-
 	writeJSON(w, 200, map[string]any{
 		"a": a.ID, "b": b.ID,
 		"statusA": a.Status, "statusB": b.Status,
-		"headersAdded": added, "headersRemoved": removed, "headersChanged": changed,
-		"bodyChanged": a.ResponseBody != b.ResponseBody,
-		"bodyA":       truncate(a.ResponseBody, 1200),
-		"bodyB":       truncate(b.ResponseBody, 1200),
+		"headersAdded": diff.Headers.Added, "headersRemoved": diff.Headers.Removed,
+		"headersChanged": diff.Headers.Changed,
+		"bodyChanged":    diff.Body.Changed,
+		"bodyA":          diff.Body.PreviewA,
+		"bodyB":          diff.Body.PreviewB,
+		"diff":           diff,
 	})
 }
 
