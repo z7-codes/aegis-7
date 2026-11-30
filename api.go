@@ -95,6 +95,7 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 	mux.HandleFunc("GET /api/traffic/search", srv.searchTraffic)
 	mux.HandleFunc("GET /api/traffic/analyze", srv.analyzeTraffic)
 	mux.HandleFunc("POST /api/traffic/compare", srv.compareTraffic)
+	mux.HandleFunc("POST /api/traffic/validate", srv.validateTraffic)
 
 	mux.HandleFunc("POST /api/combo/plan", srv.comboPlanHandler)
 
@@ -1401,6 +1402,48 @@ func (s *Server) compareTraffic(w http.ResponseWriter, r *http.Request) {
 		"bodyB":          diff.Body.PreviewB,
 		"diff":           diff,
 	})
+}
+
+// validateTraffic runs deterministic rules over evidence that is already in
+// state. It intentionally has no write path: verdicts are leads for a human to
+// review, never auto-created or auto-validated findings.
+func (s *Server) validateTraffic(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		TaskID string   `json:"taskId"`
+		IDs    []string `json:"ids"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON")
+		return
+	}
+	want := map[string]bool{}
+	for _, id := range in.IDs {
+		if id != "" {
+			want[id] = true
+		}
+	}
+	entries := []*TrafficEntry{}
+	s.store.View(func(st *State) {
+		for _, e := range st.Traffic {
+			if e == nil {
+				continue
+			}
+			if len(want) > 0 {
+				if want[e.ID] {
+					entries = append(entries, e)
+				}
+				continue
+			}
+			if in.TaskID != "" && e.TaskID != in.TaskID {
+				continue
+			}
+			entries = append(entries, e)
+		}
+	})
+	if len(entries) > 200 {
+		entries = entries[:200]
+	}
+	writeJSON(w, 200, validateCapturedTraffic(entries))
 }
 
 func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
