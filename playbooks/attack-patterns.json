@@ -113,6 +113,15 @@
           "score": 9
         },
         {
+          "id": "rest-json-accept",
+          "tool": "http-get-identified-json",
+          "params": {"url": "{url}"},
+          "rationale": "Read the same in-scope REST endpoint with an explicit JSON Accept header and VDP identification to check for representation-specific data exposure or authorization drift.",
+          "expected": "The JSON representation exposes fields or objects that the HTML representation withholds without authorization.",
+          "requires": "Read-only GET on an explicitly listed asset.",
+          "score": 5
+        },
+        {
           "id": "rest-header-variant",
           "tool": "http-get-identified-custom",
           "params": {"url": "{url}", "header": "X-Requested-With: XMLHttpRequest"},
@@ -292,6 +301,28 @@
           "expected": "Repository path resolves locally and remains unchanged by AEGIS-7.",
           "requires": "Only an explicit local path from task scope.",
           "score": 4
+        }
+      ]
+    },
+    {
+      "id": "dns-posture",
+      "name": "DNS TXT posture",
+      "tech": "DNS",
+      "description": "Read published DNS TXT records for an explicitly listed domain before any active host testing.",
+      "signals": [
+        "(?i)spf",
+        "(?i)dmarc",
+        "(?i)v=spf1"
+      ],
+      "checks": [
+        {
+          "id": "dns-txt-records",
+          "tool": "dns-txt",
+          "params": {"domain": "{domain}"},
+          "rationale": "Read published TXT records for the explicitly listed in-scope domain to identify SPF, DMARC and verification tokens before any active check.",
+          "expected": "TXT records reveal mail policy or verification data relevant to the authorized target.",
+          "requires": "Read-only DNS; no direct target connection.",
+          "score": 5
         }
       ]
     }
