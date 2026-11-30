@@ -42,7 +42,7 @@ func TestDefaultHuntPlaybooks(t *testing.T) {
 	want := map[string]bool{
 		"vaadin-ui": false, "graphql-api": false, "rest-json-api": false,
 		"sso-oidc": false, "ai-llm-endpoint": false, "spa-bundles": false,
-		"source-ci": false,
+		"source-ci": false, "dns-posture": false,
 	}
 	toolNames := map[string]bool{}
 	for _, tool := range defaultTools() {

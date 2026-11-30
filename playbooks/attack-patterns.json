@@ -306,13 +306,16 @@
     },
     {
       "id": "dns-posture",
-      "name": "DNS TXT posture",
+      "name": "DNS posture",
       "tech": "DNS",
-      "description": "Read published DNS TXT records for an explicitly listed domain before any active host testing.",
+      "description": "Read published DNS TXT, CNAME and NS records for an explicitly listed domain before any active host testing.",
       "signals": [
         "(?i)spf",
         "(?i)dmarc",
-        "(?i)v=spf1"
+        "(?i)v=spf1",
+        "(?i)cname",
+        "(?i)authoritative",
+        "(?i)nameserver"
       ],
       "checks": [
         {
@@ -323,6 +326,24 @@
           "expected": "TXT records reveal mail policy or verification data relevant to the authorized target.",
           "requires": "Read-only DNS; no direct target connection.",
           "score": 5
+        },
+        {
+          "id": "dns-cname-records",
+          "tool": "dns-cname",
+          "params": {"domain": "{domain}"},
+          "rationale": "Resolve CNAME records for the explicitly listed in-scope domain to identify aliased infrastructure before selecting any active check.",
+          "expected": "A CNAME points to a related in-scope hostname or reveals a shared service worth comparing later.",
+          "requires": "Read-only DNS; no direct target connection.",
+          "score": 4
+        },
+        {
+          "id": "dns-ns-records",
+          "tool": "dns-ns",
+          "params": {"domain": "{domain}"},
+          "rationale": "Resolve authoritative NS records for the explicitly listed in-scope domain to map DNS infrastructure before any active host testing.",
+          "expected": "NS records identify the authoritative provider and related zones relevant to the authorized target.",
+          "requires": "Read-only DNS; no direct target connection.",
+          "score": 4
         }
       ]
     }
