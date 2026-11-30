@@ -1,16 +1,46 @@
 # API
 
-All routes are JSON. `GET /api/state` returns the full snapshot.
+All routes are JSON. `GET /api/state` returns the full snapshot. The console
+binds to `127.0.0.1` by default and has no built-in authentication; do not expose
+it directly.
 
-## Tasks and targets
+## Meta and state
 
-`POST /api/targets/classify` · `POST /api/targets` · `POST /api/targets/batch` ·
-`POST /api/targets/{id}/plan`
+`GET /api/health` · `GET /api/state` · `GET /api/brand` ·
+`GET /api/logs?level=&limit=`
 
-## Tools and approvals
+## Engagement and credentials
 
+`GET /api/engagement` · `PUT /api/engagement` ·
+`POST /api/engagement/preset/{name}` · `GET /api/auth` · `PUT /api/auth` ·
+`DELETE /api/auth/{key}` · `POST /api/auth/login`
+
+## Targets
+
+`GET /api/targets` · `POST /api/targets/classify` · `POST /api/targets` ·
+`POST /api/targets/batch` · `POST /api/targets/{id}/plan`
+
+## Tasks, notes and sessions
+
+`POST /api/tasks` · `GET /api/tasks/{id}` · `PATCH /api/tasks/{id}` ·
+`POST /api/tasks/{id}/notes` · `POST /api/tasks/{id}/toolcalls` ·
+`POST /api/tasks/{id}/sessions`
+
+## Tools, approvals and artifacts
+
+`GET /api/tools` · `POST /api/tools/refresh` · `POST /api/tools` ·
 `POST /api/tools/propose` · `POST /api/tools/run` ·
+`GET /api/tools/artifact/{approvalId}` ·
 `POST /api/tasks/{id}/approvals` · `POST /api/approvals/{id}/decide`
+
+Approval-gated work returns `201` with the approval row; no command executes
+until `POST /api/approvals/{id}/decide` approves that exact recorded action.
+
+## Assets and traffic
+
+`POST /api/assets/sync` · `GET /api/assets` · `POST /api/traffic` ·
+`POST /api/traffic/{id}/link` · `GET /api/traffic/search?q=&taskId=&limit=` ·
+`GET /api/traffic/analyze?taskId=` · `POST /api/traffic/compare`
 
 ## Convergence and combos
 
@@ -27,23 +57,23 @@ queue approvals or execute tools.
 `POST /api/hunt/advice/queue` ·
 `POST /api/hunt/triage`
 
-## Traffic
-
-`POST /api/traffic` · `GET /api/traffic/search` · `POST /api/traffic/{id}/link` ·
-`GET /api/traffic/analyze` · `POST /api/traffic/compare`
-
-## Engagement and credentials
-
-`GET /api/engagement` · `POST /api/engagement/preset/{name}` ·
-`GET /api/auth` · `PUT /api/auth` · `DELETE /api/auth/{key}` · `POST /api/auth/login`
-
 ## Findings and reports
 
-`POST /api/findings` · `PATCH /api/findings/{id}` · `POST /api/reports/generate`
+`POST /api/findings` · `PATCH /api/findings/{id}` ·
+`POST /api/reports/generate` · `GET /api/reports/{id}`
+
+## Agents and LLM config
+
+`GET /api/agents` · `PUT /api/agents` · `DELETE /api/agents/{id}` ·
+`GET /api/llm` · `PUT /api/llm`
 
 ## Conventions
 
 - Errors: `{"error": "..."}` with 4xx/5xx.
-- Approval-gated work returns `201` with the approval row; nothing executes yet.
-- Text fields are redacted on write.
-- `validatedBy` is `pending` and `originality` is `unknown` until a human changes them.
+- Request bodies are limited to 4 MiB; oversized or invalid JSON is rejected.
+- Text fields are redacted on write; credentials stay in the sibling vault and
+  are never returned by `GET /api/state`.
+- `validatedBy` is `pending` and `originality` is `unknown` until a human changes
+  them.
+- Program exclusions and scope are re-checked at execution time, not only when a
+  tool call is proposed.
