@@ -417,7 +417,6 @@ function renderEngagement() {
     <div class="r1"><span class="title">${esc(k)}</span>${tag('required', 'warn')}</div>
     <pre class="code" style="margin-top:6px">${esc(v)}</pre></div>`).join('') || '<div class="empty">No headers configured.</div>';
 }
-const lines = v => String(v || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
 
 /* ---------------- TRAFFIC ---------------- */
 async function loadTraffic(q = '') {
