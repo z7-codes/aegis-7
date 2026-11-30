@@ -67,6 +67,78 @@ func TestCheckSafetyBlocksExcludedHost(t *testing.T) {
 	}
 }
 
+func TestCheckForbiddenArgClasses(t *testing.T) {
+	for _, argv := range [][]string{
+		{"curl", "http://169.254.169.254/latest/meta-data/"},
+		{"curl", "http://metadata.google.internal/computeMetadata/v1/"},
+		{"curl", "http://100.100.100.200/latest/meta-data/"},
+		{"cat", "/etc/shadow"},
+		{"cat", "/etc/passwd"},
+		{"cat", "/home/z7/.ssh/id_rsa"},
+		{"cat", "/home/z7/.aws/credentials"},
+		{"nmap", "--max-rate", "100000", "host.test"},
+		{"nmap", "-t5", "host.test"},
+		{"nmap", "--risk=3", "host.test"},
+		{"nuclei", "--batch", "-u", "https://host.test"},
+		{"sqlmap", "-y", "-u", "https://host.test"},
+		{"curl", "--csrf-token", "https://host.test"},
+		{"curl", "--ignore-proxy", "https://host.test"},
+		{"bash", "-c", "rm -rf /tmp/test"},
+		{"bash", "-c", ":(){ :|:& };:"},
+	} {
+		if err := checkForbiddenArgs(argv); err == nil ||
+			!strings.Contains(err.Error(), "safety policy") {
+			t.Errorf("forbidden argv should be blocked: %v, got %v", argv, err)
+		}
+	}
+	if err := checkForbiddenArgs([]string{"dig", "+short", "TXT", "example.test"}); err != nil {
+		t.Fatalf("benign argv should be allowed: %v", err)
+	}
+}
+
+func TestCappedWriterTruncation(t *testing.T) {
+	w := &cappedWriter{max: 4}
+	n, err := w.Write([]byte("abcdefgh"))
+	if err != nil || n != 8 {
+		t.Fatalf("Write must report full length: n=%d err=%v", n, err)
+	}
+	if w.String() != "abcd" || !w.truncated {
+		t.Fatalf("expected truncated 4-byte buffer, got %q truncated=%t", w.String(), w.truncated)
+	}
+	exact := &cappedWriter{max: 4}
+	if _, err := exact.Write([]byte("abcd")); err != nil {
+		t.Fatal(err)
+	}
+	if exact.String() != "abcd" || exact.truncated {
+		t.Fatalf("exact fill must not flag truncation: %q %t", exact.String(), exact.truncated)
+	}
+	empty := &cappedWriter{max: 0}
+	if _, err := empty.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if empty.String() != "" || !empty.truncated {
+		t.Fatalf("zero cap must drop all bytes: %q %t", empty.String(), empty.truncated)
+	}
+}
+
+func TestHostFromValueNormalization(t *testing.T) {
+	// Known limitation, deliberately not asserted here: a bracketed IPv6
+	// address with a port (for example "[2001:db8::1]:8080") is truncated at
+	// the first colon inside the brackets. Fixing it changes scope parsing and
+	// requires explicit operator sign-off, so it is tracked separately rather
+	// than encoded as current expected behavior in this coverage commit.
+	for _, c := range []struct{ input, want string }{
+		{"https://www.ESA.int:8443/api", "www.esa.int"},
+		{"https://user:pass@evil.test/path", "evil.test"},
+		{"10.0.0.5", "10.0.0.5"},
+		{"", ""},
+	} {
+		if got := hostFromValue(c.input); got != c.want {
+			t.Errorf("hostFromValue(%q) = %q, want %q", c.input, got, c.want)
+		}
+	}
+}
+
 func TestBuildArgs(t *testing.T) {
 	tool := &ToolDef{Name: "subfinder", Binary: "subfinder", ArgsTemplate: []string{"-d", "{domain}", "-silent"}}
 	eng := Engagement{}
