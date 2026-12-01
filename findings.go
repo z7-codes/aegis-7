@@ -29,6 +29,7 @@ type CVSS struct {
 type FindingRecord struct {
 	ID          string     `json:"id"`
 	Title       string     `json:"title"`
+	Asset       string     `json:"asset,omitempty"`
 	Class       string     `json:"class"`
 	CWE         string     `json:"cwe,omitempty"`
 	CVSS        CVSS       `json:"cvss"`
@@ -36,6 +37,10 @@ type FindingRecord struct {
 	Confidence  float64    `json:"confidence"`
 	ScopeOK     bool       `json:"scope_ok"`
 	Surface     string     `json:"surface"`
+	Verdict     Verdict    `json:"verdict,omitempty"`
+	Status      string     `json:"status,omitempty"`
+	ValidatedBy string     `json:"validatedBy,omitempty"`
+	Originality string     `json:"originality,omitempty"`
 	Evidence    []Evidence `json:"evidence"`
 	Replay      string     `json:"replay,omitempty"`
 	Impact      string     `json:"impact"`
@@ -117,6 +122,13 @@ func (s *FindingsStore) Record(ctx context.Context, c *Case, o Oracle, draft Fin
 	record := draft
 	record.OracleID = o.ID()
 	record.Confidence = second.Confidence
+	record.Verdict = second.Status
+	record.Status = "draft"
+	record.ValidatedBy = "pending"
+	record.Originality = "unknown"
+	if record.Asset == "" {
+		record.Asset = record.Surface
+	}
 	if record.ID == "" {
 		record.ID = makeFindingID(record.Class, record.Surface, c.Payload, s.run.ID)
 	}

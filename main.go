@@ -79,7 +79,7 @@ func staticHandler() http.Handler {
 
 func isM1Command(s string) bool {
 	switch s {
-	case "run", "resume", "stop", "status", "bench", "collab", "convergence", "combo":
+	case "run", "resume", "stop", "status", "bench", "collab", "convergence", "combo", "autopilot":
 		return true
 	default:
 		return false
@@ -148,6 +148,8 @@ func runCLI(args []string) int {
 		return runConvergenceCLI(args[1:])
 	case "combo":
 		return runComboCLI(args[1:])
+	case "autopilot":
+		return runAutopilotCLI(args[1:])
 	case "run":
 		id := fs.String("id", "", "run id (default: generated)")
 		scopePath := fs.String("scope", "", "scope file (required)")

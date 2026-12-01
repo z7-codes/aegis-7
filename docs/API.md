@@ -16,6 +16,14 @@ it directly.
 `POST /api/engagement/preset/{name}` · `GET /api/auth` · `PUT /api/auth` ·
 `DELETE /api/auth/{key}` · `POST /api/auth/login`
 
+## Autopilot
+
+`POST /api/autopilot/start` body: `{"target":"...","scope":["..."],"budget":20,"maxMinutes":20,"allowStateChange":false}` ·
+`POST /api/autopilot/stop` · `GET /api/autopilot/status`
+
+Autopilot runs the same `step()` path as manual tool execution, persists append-only step records to
+`autopilot/steps.jsonl`, and writes reportable verified findings as draft JSONL with replay and evidence.
+
 ## Targets
 
 `GET /api/targets` · `POST /api/targets/classify` · `POST /api/targets` ·

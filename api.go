@@ -16,10 +16,17 @@ import (
 )
 
 type Server struct {
-	store  *Store
-	static http.Handler
-	rate   *rateGate
-	vault  *CredentialVault
+	store       *Store
+	static      http.Handler
+	rate        *rateGate
+	vault       *CredentialVault
+	handler     http.Handler
+	autopilotMu sync.Mutex
+	autopilot   *autopilotRuntime
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handler.ServeHTTP(w, r)
 }
 
 // rateGate keeps outbound tool calls inside the program's request budget.
@@ -43,9 +50,10 @@ func (g *rateGate) wait(maxRPS int) {
 	g.last = time.Now()
 }
 
-func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handler {
+func newServer(s *Store, static http.Handler, vault *CredentialVault) *Server {
 	srv := &Server{store: s, static: static, rate: &rateGate{}, vault: vault}
 	mux := http.NewServeMux()
+	_ = srv
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "AEGIS-7", "footer": "Built for Z7"})
@@ -100,6 +108,10 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 
 	mux.HandleFunc("POST /api/combo/plan", srv.comboPlanHandler)
 
+	mux.HandleFunc("POST /api/autopilot/start", srv.autopilotStart)
+	mux.HandleFunc("POST /api/autopilot/stop", srv.autopilotStop)
+	mux.HandleFunc("GET /api/autopilot/status", srv.autopilotStatus)
+
 	mux.HandleFunc("GET /api/hunt/playbooks", srv.listHuntPlaybooks)
 	mux.HandleFunc("GET /api/hunt/advice", srv.huntAdviceHandler)
 	mux.HandleFunc("POST /api/hunt/advice/queue", srv.queueHuntAdvice)
@@ -119,7 +131,10 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 	mux.HandleFunc("GET /api/logs", srv.getLogs)
 
 	mux.Handle("/", srv.staticOr404())
-	return withCORS(mux)
+	// Wrap with CORS at the outer handler.
+	cors := withCORS(mux)
+	srv.handler = cors
+	return srv
 }
 
 // staticOr404 keeps unknown API paths from silently returning the SPA HTML.
@@ -874,146 +889,18 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var argv []string
-	var toolCopy ToolDef
-	var taskID string
-	var maxRPS int
-	err := s.store.Update(func(st *State) error {
-		a := findApproval(st, in.ApprovalID)
-		if a == nil {
-			return fmt.Errorf("approval not found")
-		}
-		if a.Status != "approved" {
-			return fmt.Errorf("approval not granted (status: %s)", a.Status)
-		}
-		t := findTask(st, a.TaskID)
-		if t == nil {
-			return fmt.Errorf("task not found")
-		}
-		var call *ToolCall
-		for i := range t.ToolCalls {
-			if t.ToolCalls[i].ApprovalID == a.ID {
-				call = &t.ToolCalls[i]
-				break
-			}
-		}
-		if call == nil {
-			return fmt.Errorf("tool call not found")
-		}
-		if call.Status == "running" || call.Status == "done" {
-			return fmt.Errorf("tool call already executed")
-		}
-		var def *ToolDef
-		for _, d := range st.Tools {
-			if d.Name == call.Tool {
-				def = d
-				break
-			}
-		}
-		if def == nil {
-			return fmt.Errorf("tool not registered: %s", call.Tool)
-		}
-		if !def.Enabled {
-			return fmt.Errorf("tool disabled since proposal: %s", call.Tool)
-		}
-		toolCopy = *def
-		eng := st.Engagement
-		maxRPS = eng.MaxRPS
-		params := call.Params
-		if params == nil {
-			params = map[string]string{}
-		}
-		// Rebuild from the current registry and re-check scope at execution time.
-		fresh, err := buildArgs(def, params, t, eng)
-		if err != nil {
-			return fmt.Errorf("proposal no longer valid: %w", err)
-		}
-		if err := safetyForTask(t.Kind, fresh, params, t.Scope, eng.Exclusions); err != nil {
-			return fmt.Errorf("safety re-check failed: %w", err)
-		}
-		argv, err = expandAuth(fresh, s.vault)
-		if err != nil {
-			return err
-		}
-		// Keep the vault-placeholder form in state; never persist expanded secrets.
-		call.Args = append([]string{}, redactSecretsAll(fresh)...)
-		call.Command = strings.Join(call.Args, " ")
-		call.Params = redactSecretsMap(params)
-		taskID = t.ID
-		call.Status = "running"
-		t.Status = "running"
-		t.UpdatedAt = now()
-		logLocked(st, "INFO", "tools", fmt.Sprintf("executing approved tool: %s", call.Tool))
-		return nil
+	// Manual mode calls the same step() the autopilot loop calls, once per
+	// human approval. All buildArgs/safety/execution logic lives in step().
+	_, result, _, _, state := s.step(nil, StepCandidate{
+		ApprovalID: in.ApprovalID,
+		Mode:       EngagementModeManual,
 	})
-	if err != nil {
-		apiError(w, 400, err.Error())
+	if state == stepStateBlocked {
+		apiError(w, 400, result.Result)
 		return
 	}
-
-	s.rate.wait(maxRPS)
-	stdout, stderr, code, truncated, elapsed, runErr := runCommand(&toolCopy, argv)
-	// Raw output can contain Set-Cookie, tokens or the submitted password.
-	// Redact before any of it reaches state, notes, evidence or the API response.
-	stdout = redactSecrets(stdout)
-	stderr = redactSecrets(stderr)
-	output := strings.TrimSpace(stdout)
-	if output == "" {
-		output = strings.TrimSpace(stderr)
-	}
-	fullOutput := output
-	artifactPath, artifactErr := s.store.saveOutputArtifact(taskID, in.ApprovalID, fullOutput)
-
-	var result ToolCall
-	err = s.store.Update(func(st *State) error {
-		t := findTask(st, taskID)
-		if t == nil {
-			return fmt.Errorf("task not found")
-		}
-		var call *ToolCall
-		for i := range t.ToolCalls {
-			if t.ToolCalls[i].ApprovalID == in.ApprovalID {
-				call = &t.ToolCalls[i]
-				break
-			}
-		}
-		if call == nil {
-			return fmt.Errorf("tool call not found")
-		}
-		call.Status = "done"
-		if runErr != nil {
-			call.Status = "failed"
-		}
-		call.ExitCode = code
-		call.Truncated = truncated || len(fullOutput) > 10000
-		call.DurationMS = elapsed.Milliseconds()
-		call.Result = truncate(fullOutput, 10000)
-		call.OutputFile = artifactPath
-		if artifactErr != nil {
-			t.Notes = append(t.Notes, Note{ID: newID("note"), Author: "tool:artifact", Kind: "observation", Body: "Full output artifact could not be saved: " + artifactErr.Error(), At: now()})
-		}
-		if strings.TrimSpace(stderr) != "" {
-			t.Notes = append(t.Notes, Note{ID: newID("note"), Author: "tool:stderr", Kind: "observation", Body: truncate(stderr, 4000), At: now()})
-		}
-		if code == 0 && strings.TrimSpace(stdout) != "" && call.Status == "done" {
-			scope := t.Scope
-			if len(scope) == 0 {
-				scope = st.Engagement.Scope
-			}
-			count := ingestOutput(st, t, call.Tool, stdout, call.Params, st.Engagement.Exclusions, scope)
-			logLocked(st, "INFO", "tools", fmt.Sprintf("tool %s completed in %s; %d new assets", call.Tool, elapsed.Round(1e6), count))
-		} else {
-			logLocked(st, "ERROR", "tools", fmt.Sprintf("tool %s exited %d: %v", call.Tool, code, runErr))
-		}
-		t.UpdatedAt = now()
-		if t.Status != "awaiting_approval" {
-			t.Status = "planned"
-		}
-		result = *call
-		return nil
-	})
-	if err != nil {
-		apiError(w, 500, err.Error())
+	if state == stepStateFailed {
+		apiError(w, 500, result.Result)
 		return
 	}
 	writeJSON(w, 200, result)

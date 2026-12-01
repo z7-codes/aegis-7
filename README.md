@@ -171,6 +171,25 @@ For HTTP targets, supply `--username` or `--engagement` so identified HTTP
 tools can be rendered. For queuing, the target state file must have the
 engagement username set; the CLI flag only affects the preview plan.
 
+## Autopilot
+
+Autopilot runs a single `step()` loop (discover → rank → step → verdict → persist → decay → next)
+using the same safety checks as manual approvals. Manual mode remains the default and manual advice
+behavior stays unchanged.
+
+CLI:
+
+```bash
+aegis-7 autopilot --target http://127.0.0.1:8888 --scope scope.txt --budget 20 --max-minutes 20
+```
+
+API: `POST /api/autopilot/start`, `POST /api/autopilot/stop`, `GET /api/autopilot/status`.
+The console header toggle calls `POST /api/engagement/mode`.
+
+Hard stops: request budget, MaxRPS rate gate, 3 consecutive inconclusive, 2 consecutive rejected on the
+same signature, wall-clock cap, and operator stop between steps. Reportable verified findings are written
+as draft JSONL records with replay/evidence; autopilot never marks findings validated or original.
+
 ## API
 
 `GET /api/state` returns the whole snapshot. Everything the UI does is available

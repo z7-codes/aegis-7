@@ -14,9 +14,10 @@ import (
 type Verdict string
 
 const (
-	VerdictVerified  Verdict = "VERIFIED"
-	VerdictSuspected Verdict = "SUSPECTED"
-	VerdictRejected  Verdict = "REJECTED"
+	VerdictVerified     Verdict = "VERIFIED"
+	VerdictSuspected    Verdict = "SUSPECTED"
+	VerdictRejected     Verdict = "REJECTED"
+	VerdictInconclusive Verdict = "inconclusive"
 )
 
 // Evidence is a machine-checkable artifact. Request and Response are stored
@@ -194,7 +195,31 @@ func (statusDiffOracle) Verify(ctx context.Context, c *Case) OracleResult {
 	}
 }
 
+type exposureOracle struct{}
+
+func (exposureOracle) ID() string { return "oracle-exposure" }
+
+func (exposureOracle) Verify(ctx context.Context, c *Case) OracleResult {
+	if err := ctx.Err(); err != nil {
+		return OracleResult{Status: VerdictRejected, Confidence: 0, Evidence: []Evidence{}}
+	}
+	if c == nil {
+		return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
+	}
+	resp := strings.ToLower(c.Response)
+	req := strings.ToLower(c.Request)
+	// Conservative: only public health/actuator/openapi/swagger endpoints with 200.
+	pathHit := strings.Contains(req, "health") || strings.Contains(req, "actuator") || strings.Contains(req, "swagger") || strings.Contains(req, "openapi")
+	status200 := strings.Contains(resp, " 200 ") || strings.Contains(resp, " 200\r\n") || strings.Contains(resp, "\"status\":200")
+	bodyHit := strings.Contains(resp, "openapi") || strings.Contains(resp, "swagger") || strings.Contains(resp, "\"message\":\"okay\"") || strings.Contains(resp, "\"status\":\"up\"") || strings.Contains(resp, "actuator")
+	if pathHit && status200 && bodyHit {
+		return OracleResult{Status: VerdictVerified, Confidence: 0.86, Evidence: []Evidence{{Type: "exposure", Artifact: "exposure", Request: c.Request, Response: c.Response}}}
+	}
+	return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
+}
+
 func init() {
 	Register(reflectionOracle{})
 	Register(statusDiffOracle{})
+	Register(exposureOracle{})
 }
