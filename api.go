@@ -57,6 +57,7 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 	mux.HandleFunc("GET /api/brand", srv.getBrand)
 	mux.HandleFunc("GET /api/engagement", srv.getEngagement)
 	mux.HandleFunc("PUT /api/engagement", srv.putEngagement)
+	mux.HandleFunc("POST /api/engagement/mode", srv.setEngagementMode)
 	mux.HandleFunc("POST /api/engagement/preset/{name}", srv.applyPreset)
 
 	mux.HandleFunc("GET /api/targets", srv.listTargets)
@@ -205,12 +206,19 @@ func (s *Server) putEngagement(w http.ResponseWriter, r *http.Request) {
 	if in.Headers == nil {
 		in.Headers = map[string]string{}
 	}
+	if strings.TrimSpace(in.Mode) != "" && !validEngagementMode(in.Mode) {
+		apiError(w, 400, "mode must be manual or autopilot")
+		return
+	}
 	err := s.store.Update(func(st *State) error {
+		if strings.TrimSpace(in.Mode) == "" {
+			in.Mode = st.Engagement.Mode
+		}
 		if in.MaxRPS > 10 {
 			logLocked(st, "WARN", "engagement", fmt.Sprintf("maxRps=%d exceeds the common VDP cap of 10", in.MaxRPS))
 		}
 		st.Engagement = in
-		logLocked(st, "INFO", "engagement", fmt.Sprintf("engagement updated: %s (user %s, %d req/s)", in.Program, in.Username, in.MaxRPS))
+		logLocked(st, "INFO", "engagement", fmt.Sprintf("engagement updated: %s (user %s, %d req/s, mode %s)", in.Program, in.Username, in.MaxRPS, in.Mode))
 		return nil
 	})
 	if err != nil {
@@ -218,6 +226,33 @@ func (s *Server) putEngagement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, in)
+}
+
+func (s *Server) setEngagementMode(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON: "+err.Error())
+		return
+	}
+	in.Mode = strings.ToLower(strings.TrimSpace(in.Mode))
+	if !validEngagementMode(in.Mode) {
+		apiError(w, 400, "mode must be manual or autopilot")
+		return
+	}
+	var out Engagement
+	err := s.store.Update(func(st *State) error {
+		st.Engagement.Mode = in.Mode
+		out = st.Engagement
+		logLocked(st, "INFO", "engagement", fmt.Sprintf("execution mode set to %s", in.Mode))
+		return nil
+	})
+	if err != nil {
+		apiError(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, out)
 }
 
 // applyPreset loads a bundled rules-of-engagement preset and creates/updates
@@ -266,6 +301,9 @@ func (s *Server) applyPreset(w http.ResponseWriter, r *http.Request) {
 			eng.Username = in.Username
 		} else if st.Engagement.Username != "" {
 			eng.Username = st.Engagement.Username
+		}
+		if !validEngagementMode(eng.Mode) {
+			eng.Mode = st.Engagement.Mode
 		}
 		st.Engagement = eng
 		var task *Task

@@ -12,6 +12,7 @@ it directly.
 ## Engagement and credentials
 
 `GET /api/engagement` · `PUT /api/engagement` ·
+`POST /api/engagement/mode` (`{"mode":"manual"|"autopilot"}`) ·
 `POST /api/engagement/preset/{name}` · `GET /api/auth` · `PUT /api/auth` ·
 `DELETE /api/auth/{key}` · `POST /api/auth/login`
 

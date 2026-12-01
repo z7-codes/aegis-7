@@ -108,6 +108,7 @@ function brandSetup() {
 function render() {
   brandSetup();
   pending();
+  renderModeToggle();
   if (view === 'overview') renderOverview();
   if (view === 'tasks') renderTasks();
   if (view === 'approvals') renderApprovals();
@@ -127,6 +128,21 @@ function pending() {
   $('#badgeTasks').textContent = (S.tasks || []).filter(t => ['planned','running','awaiting_approval','approved'].includes(t.status)).length;
   $('#badgeApprovals').textContent = (S.approvals || []).filter(a => a.status === 'pending').length;
   $('#badgeFindings').textContent = (S.findings || []).length;
+}
+
+function renderModeToggle() {
+  const mode = S.engagement?.mode || 'manual';
+  const manual = $('#modeManual'), auto = $('#modeAutopilot');
+  if (!manual || !auto) return;
+  manual.className = 'btn small ' + (mode === 'manual' ? 'primary' : 'ghost');
+  auto.className = 'btn small ' + (mode === 'autopilot' ? 'primary' : 'ghost');
+  manual.setAttribute('aria-pressed', String(mode === 'manual'));
+  auto.setAttribute('aria-pressed', String(mode === 'autopilot'));
+}
+
+async function setExecutionMode(mode) {
+  try { await api('/api/engagement/mode', 'POST', { mode }); toast('Execution mode: ' + mode); await load(); }
+  catch (e) { toast(e.message, true); }
 }
 
 function tag(text, cls = '') { return `<span class="tag ${cls}">${esc(text)}</span>`; }
@@ -736,6 +752,8 @@ async function renderLogs() {
 $('#logLevel').onchange = renderLogs;
 
 /* ---------------- GLOBAL ACTIONS ---------------- */
+$('#modeManual').onclick = () => setExecutionMode('manual');
+$('#modeAutopilot').onclick = () => setExecutionMode('autopilot');
 $('#newTaskBtn').onclick = () => {
   modal('New authorized task', `<div class="form-grid">
     <label>Title<input id="tTitle" placeholder="e.g. lab web API — access control"></label>

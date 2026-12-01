@@ -28,11 +28,26 @@ type Meta struct {
 	Schema    int    `json:"schema"`
 }
 
+const (
+	EngagementModeManual    = "manual"
+	EngagementModeAutopilot = "autopilot"
+)
+
+func validEngagementMode(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case EngagementModeManual, EngagementModeAutopilot:
+		return true
+	default:
+		return false
+	}
+}
+
 // Engagement holds the rules of engagement for the active program. The
 // console refuses to build identified HTTP commands until Username is set.
 type Engagement struct {
 	Program        string            `json:"program"`
 	Username       string            `json:"username"`
+	Mode           string            `json:"mode,omitempty"`
 	MaxRPS         int               `json:"maxRps"`
 	Headers        map[string]string `json:"headers,omitempty"`
 	Scope          []string          `json:"scope,omitempty"`
@@ -360,6 +375,9 @@ func mergeBundledTools(existing, bundled []*ToolDef) []*ToolDef {
 }
 
 func (s *Store) ensureDefaults(tools []*ToolDef) {
+	if s.data.Engagement.Mode == "" {
+		s.data.Engagement.Mode = EngagementModeManual
+	}
 	if s.data.Engagement.MaxRPS <= 0 {
 		s.data.Engagement.MaxRPS = 10
 	}

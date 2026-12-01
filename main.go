@@ -244,7 +244,12 @@ func main() {
 
 	addr := flag.String("addr", "127.0.0.1:8787", "listen address")
 	dataPath := flag.String("data", "data/state.json", "state file path")
+	modeFlag := flag.String("mode", "", "execution mode: manual or autopilot")
 	flag.Parse()
+	if *modeFlag != "" && !validEngagementMode(*modeFlag) {
+		fmt.Fprintln(os.Stderr, "aegis-7: --mode must be manual or autopilot")
+		os.Exit(2)
+	}
 
 	brand := loadBrand()
 	if version == "dev" {
@@ -264,6 +269,9 @@ func main() {
 	vaultForRedaction = vault
 	_ = store.Update(func(st *State) error {
 		scrubState(st)
+		if *modeFlag != "" {
+			st.Engagement.Mode = strings.ToLower(strings.TrimSpace(*modeFlag))
+		}
 		return nil
 	})
 	found := detectTools(store.data.Tools)
