@@ -31,20 +31,22 @@ type AutopilotConfig struct {
 }
 
 type AutopilotRun struct {
-	ID            string `json:"id"`
-	TaskID        string `json:"taskId"`
-	Status        string `json:"status"`
-	StartedAt     string `json:"startedAt"`
-	FinishedAt    string `json:"finishedAt,omitempty"`
-	StopReason    string `json:"stopReason,omitempty"`
-	MaxRequests   int    `json:"maxRequests"`
-	MaxMinutes    int    `json:"maxMinutes"`
-	RequestsUsed  int    `json:"requestsUsed"`
-	Steps         int    `json:"steps"`
-	Verified      int    `json:"verified"`
-	Rejected      int    `json:"rejected"`
-	Inconclusive  int    `json:"inconclusive"`
-	StandingToken string `json:"standingToken,omitempty"`
+	ID               string `json:"id"`
+	TaskID           string `json:"taskId"`
+	Status           string `json:"status"`
+	StartedAt        string `json:"startedAt"`
+	FinishedAt       string `json:"finishedAt,omitempty"`
+	StopReason       string `json:"stopReason,omitempty"`
+	MaxRequests      int    `json:"maxRequests"`
+	MaxMinutes       int    `json:"maxMinutes"`
+	RequestsUsed     int    `json:"requestsUsed"`
+	Steps            int    `json:"steps"`
+	Verified         int    `json:"verified"`
+	VerifiedMaterial int    `json:"verifiedMaterial"`
+	VerifiedLowMat   int    `json:"verifiedLowMateriality"`
+	Rejected         int    `json:"rejected"`
+	Inconclusive     int    `json:"inconclusive"`
+	StandingToken    string `json:"standingToken,omitempty"`
 }
 
 type autopilotRuntime struct {
@@ -324,7 +326,7 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 
 		argv, result, verdict, evidence, _ := s.step(nil, cand)
 		_ = argv
-		if cand.Source == "autopilot-html-extract" && strings.TrimSpace(result.Result) != "" {
+		if (cand.Source == "autopilot-html-extract" || cand.Source == "autopilot-katana") && strings.TrimSpace(result.Result) != "" {
 			s.autopilotIngestDiscovered(rt.run.TaskID, cfg.Target, result.Result, cfg.Scope)
 		}
 		s.autopilotMaybeRecordFinding(rt, cand, result, verdict, evidence, verifiedSigs)
@@ -334,6 +336,11 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 		switch verdict {
 		case VerdictVerified:
 			rt.run.Verified++
+			if strings.Contains(strings.ToLower(cand.Reason), "low-materiality") || strings.Contains(strings.ToLower(cand.Surface), "health") || strings.Contains(strings.ToLower(cand.Surface), "version") || strings.Contains(strings.ToLower(cand.Surface), "ping") || strings.Contains(strings.ToLower(cand.Surface), "health_check") || strings.Contains(strings.ToLower(cand.Surface), "status") {
+				rt.run.VerifiedLowMat++
+			} else {
+				rt.run.VerifiedMaterial++
+			}
 			consecInconclusive = 0
 			consecRejected = 0
 			lastRejectedSig = ""
@@ -432,9 +439,9 @@ func (s *Server) autopilotCandidates(rt *autopilotRuntime, attempts map[string]i
 		seen[c.Signature] = true
 		cands = append(cands, c)
 	}
-	// Exposure probes: common public health/swagger/openapi endpoints.
-	expCands := s.autopilotExposureCandidates(run.TaskID, cfg, attempts)
-	for _, c := range expCands {
+	// Enumerate all registered oracles per surface, ranked by hints.
+	oracleCands := s.autopilotOracleCandidates(run.TaskID, cfg, attempts)
+	for _, c := range oracleCands {
 		if seen[c.Signature] || attempts[c.Signature] >= 2 {
 			continue
 		}
@@ -468,63 +475,185 @@ func (s *Server) autopilotCandidates(rt *autopilotRuntime, attempts map[string]i
 	return cands, nil
 }
 
-func (s *Server) autopilotExposureCandidates(taskID string, cfg AutopilotConfig, attempts map[string]int) []StepCandidate {
-	out := []StepCandidate{}
-	bases := []string{strings.TrimRight(cfg.Target, "/")}
+func (s *Server) autopilotOracleCandidates(taskID string, cfg AutopilotConfig, attempts map[string]int) []StepCandidate {
+	surfaces := []string{cfg.Target}
 	s.store.View(func(st *State) {
 		for _, a := range st.Assets {
 			if a == nil || a.TaskID != taskID {
 				continue
 			}
 			v := strings.TrimSpace(a.Value)
-			if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
-				continue
+			if strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://") {
+				surfaces = append(surfaces, v)
 			}
-			u, err := url.Parse(v)
-			if err != nil {
-				continue
-			}
-			bases = append(bases, u.Scheme+"://"+u.Host)
 		}
 	})
-	paths := []string{
-		"/health", "/healthz", "/health_check", "/identity/health_check", "/api/health", "/status",
-		"/actuator/health", "/actuator",
-		"/openapi.json", "/v3/api-docs", "/swagger.json", "/swagger/v1/swagger.json",
-	}
-	seenBase := map[string]bool{}
-	seenSig := map[string]bool{}
-	for _, b := range bases {
-		b = strings.TrimRight(strings.TrimSpace(b), "/")
-		if b == "" || seenBase[b] {
+	seenSurface := map[string]bool{}
+	uniq := []string{}
+	for _, u := range surfaces {
+		u = strings.TrimSpace(u)
+		if u == "" || seenSurface[u] {
 			continue
 		}
-		seenBase[b] = true
-		host := hostFromValue(b)
-		exclusions := []string{}
-		s.store.View(func(st *State) { exclusions = append([]string{}, st.Engagement.Exclusions...) })
+		seenSurface[u] = true
+		uniq = append(uniq, u)
+	}
+	// Add common same-origin probe surfaces for oracle enumeration.
+	commonPaths := []string{"/", "/search", "/api/search", "/rest/products/search", "/api/Products", "/graphql", "/api/users", "/login", "/api/login", "/rest/user/login"}
+	for _, baseU := range []string{strings.TrimRight(cfg.Target, "/")} {
+		pu, err := url.Parse(baseU)
+		if err != nil {
+			continue
+		}
+		base := pu.Scheme + "://" + pu.Host
+		for _, cp := range commonPaths {
+			cu := base + cp
+			if !seenSurface[cu] {
+				seenSurface[cu] = true
+				uniq = append(uniq, cu)
+			}
+		}
+	}
+	exclusions := []string{}
+	s.store.View(func(st *State) { exclusions = append([]string{}, st.Engagement.Exclusions...) })
+	oracleIDs := OracleIDs()
+	type scored struct {
+		c     StepCandidate
+		score int
+	}
+	scoredCands := []scored{}
+	seenSig := map[string]bool{}
+	exposurePaths := []string{"/health", "/healthz", "/health_check", "/identity/health_check", "/api/health", "/status", "/actuator/health", "/actuator", "/openapi.json", "/v3/api-docs", "/swagger.json", "/swagger/v1/swagger.json"}
+	paramNames := []string{"q", "search", "id", "name", "email", "user", "token", "redirect", "next", "url"}
+	for _, u := range uniq {
+		host := hostFromValue(u)
 		if host == "" || !hostInScope(host, cfg.Scope, exclusions) {
 			continue
 		}
-		for _, pth := range paths {
-			probe := b + pth
-			params := map[string]string{"url": probe}
-			sig := huntSignature(taskID, "http-get-identified", map[string]string{"url": probe, "oracle": "oracle-exposure"})
-			if attempts[sig] >= 2 || seenSig[sig] {
-				continue
+		hs := &huntSurface{Value: u, URL: u, Text: u}
+		hintBonus, hints := huntSurfaceHints(hs)
+		for _, oid := range oracleIDs {
+			baseScore := 50 + hintBonus
+			probes := []struct {
+				url     string
+				payload string
+			}{}
+			switch oid {
+			case "oracle-exposure":
+				b := strings.TrimRight(u, "/")
+				// probe base and common exposure paths
+				if p, err := url.Parse(b); err == nil {
+					base := p.Scheme + "://" + p.Host
+					for _, ep := range exposurePaths {
+						probes = append(probes, struct{ url, payload string }{base + ep, ""})
+					}
+				}
+				probes = append(probes, struct{ url, payload string }{u, ""})
+			case "oracle-reflection", "oracle-reflected-xss", "oracle-xss-reflected":
+				canary := "aegis7_" + autopilotScopeHash([]string{u, taskID, oid})[:8]
+				for _, pn := range paramNames {
+					probe := u
+					if strings.Contains(u, "?") {
+						probe += "&" + pn + "=" + canary
+					} else {
+						probe += "?" + pn + "=" + canary
+					}
+					probes = append(probes, struct{ url, payload string }{probe, canary})
+				}
+				if strings.Contains(u, "?") || len(hints) > 0 {
+					baseScore += 20
+				}
+			case "oracle-status-diff":
+				probes = append(probes, struct{ url, payload string }{u, ""})
+				baseScore += 5
+			default:
+				// Generic probe: try URL as-is; oracles that need replay/special probes
+				// will reject safely without false positives.
+				probes = append(probes, struct{ url, payload string }{u, ""})
+				if strings.Contains(u, "?") {
+					baseScore += 10
+				}
+				// boost injection-class oracles when query params exist
+				if strings.Contains(u, "?") && (strings.Contains(oid, "sqli") || strings.Contains(oid, "xss") || strings.Contains(oid, "ssti") || strings.Contains(oid, "lfi") || strings.Contains(oid, "ssrf") || strings.Contains(oid, "redirect")) {
+					baseScore += 15
+				}
 			}
-			seenSig[sig] = true
-			out = append(out, StepCandidate{
-				TaskID: taskID, Tool: "http-get-identified", Params: params,
-				Rationale: "Autopilot exposure probe", Signature: sig,
-				Reason: "capability:exposure-probe", Source: "autopilot-exposure",
-				Surface: probe, OracleID: "oracle-exposure",
-				Mode: EngagementModeAutopilot, AllowStateChange: cfg.AllowStateChange,
-			})
+			for _, pr := range probes {
+				probeURL := strings.TrimSpace(pr.url)
+				if probeURL == "" {
+					continue
+				}
+				pHost := hostFromValue(probeURL)
+				if pHost == "" || !hostInScope(pHost, cfg.Scope, exclusions) {
+					continue
+				}
+				params := map[string]string{"url": probeURL}
+				sig := huntSignature(taskID, "http-get-identified", map[string]string{"url": probeURL, "oracle": oid, "payload": pr.payload})
+				if attempts[sig] >= 2 || seenSig[sig] {
+					continue
+				}
+				seenSig[sig] = true
+				reason := "capability:oracle:" + oid
+				probeScore := baseScore
+				lp := strings.ToLower(probeURL)
+				lowMat := oid == "oracle-exposure" && (strings.Contains(lp, "health") || strings.Contains(lp, "status") || strings.Contains(lp, "version") || strings.Contains(lp, "ping"))
+				if lowMat {
+					reason += ";hints=low-materiality"
+					probeScore -= 5
+				}
+				if oid == "oracle-exposure" && (strings.Contains(lp, "swagger") || strings.Contains(lp, "openapi") || strings.Contains(lp, "actuator")) {
+					probeScore += 20
+				}
+				scoredCands = append(scoredCands, scored{
+					score: probeScore,
+					c: StepCandidate{
+						TaskID: taskID, Tool: "http-get-identified", Params: params,
+						Rationale: fmt.Sprintf("Autopilot oracle probe (%s)", oid), Signature: sig,
+						Reason: reason, Source: "autopilot-oracle",
+						Surface: probeURL, OracleID: oid, Payload: pr.payload,
+						Mode: EngagementModeAutopilot, AllowStateChange: cfg.AllowStateChange,
+					},
+				})
+			}
 		}
 	}
-	if len(out) > 12 {
-		out = out[:12]
+	sort.SliceStable(scoredCands, func(i, j int) bool {
+		if scoredCands[i].score != scoredCands[j].score {
+			return scoredCands[i].score > scoredCands[j].score
+		}
+		return scoredCands[i].c.Signature < scoredCands[j].c.Signature
+	})
+	out := make([]StepCandidate, 0, len(scoredCands))
+	seenOut := map[string]bool{}
+	// Ensure known exposure paths are included despite low-materiality demotion.
+	expCount := 0
+	for _, sc := range scoredCands {
+		if sc.c.OracleID != "oracle-exposure" {
+			continue
+		}
+		lp := strings.ToLower(sc.c.Surface)
+		isKnownPath := false
+		for _, ep := range []string{"/health", "/healthz", "/health_check", "/identity/health_check", "/api/health", "/status", "/actuator/health", "/actuator", "/openapi.json", "/v3/api-docs", "/swagger.json", "/swagger/v1/swagger.json"} {
+			if strings.HasSuffix(lp, ep) {
+				isKnownPath = true
+				break
+			}
+		}
+		if isKnownPath && expCount < 20 {
+			out = append(out, sc.c)
+			seenOut[sc.c.Signature] = true
+			expCount++
+		}
+	}
+	for _, sc := range scoredCands {
+		if seenOut[sc.c.Signature] {
+			continue
+		}
+		out = append(out, sc.c)
+		seenOut[sc.c.Signature] = true
+		if len(out) >= 220 {
+			break
+		}
 	}
 	return out
 }
@@ -588,8 +717,8 @@ func autopilotSourcePriority(src string) int {
 	switch src {
 	case "advice":
 		return 100
-	case "autopilot-exposure":
-		return 110
+	case "autopilot-oracle":
+		return 105
 	case "autopilot-reflection":
 		return 90
 	case "autopilot-katana", "autopilot-html-extract":
@@ -660,18 +789,26 @@ func (s *Server) autopilotIngestDiscovered(taskID, baseURL, body string, scope [
 	if err != nil {
 		return
 	}
-	matches := autopilotHrefRe.FindAllStringSubmatch(body, -1)
+	candidates := []string{}
+	for _, m := range autopilotHrefRe.FindAllStringSubmatch(body, -1) {
+		if len(m) >= 2 {
+			candidates = append(candidates, m[1])
+		}
+	}
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "http://") || strings.HasPrefix(line, "https://") {
+			candidates = append(candidates, line)
+		}
+	}
 	seen := map[string]bool{}
 	_ = s.store.Update(func(st *State) error {
 		t := findTask(st, taskID)
 		if t == nil {
 			return nil
 		}
-		for _, m := range matches {
-			if len(m) < 2 {
-				continue
-			}
-			ref, err := url.Parse(strings.TrimSpace(m[1]))
+		for _, raw := range candidates {
+			ref, err := url.Parse(strings.TrimSpace(raw))
 			if err != nil {
 				continue
 			}
@@ -701,9 +838,9 @@ func (s *Server) autopilotIngestDiscovered(taskID, baseURL, body string, scope [
 				}
 			}
 			if !exists {
-				st.Assets = append(st.Assets, &Asset{ID: newID("asset"), Type: "endpoint", Value: u, Label: u, Source: "autopilot-extract", TaskID: taskID, FirstSeen: now()})
+				st.Assets = append(st.Assets, &Asset{ID: newID("asset"), Type: "endpoint", Value: u, Label: u, Source: "autopilot-discovery", TaskID: taskID, FirstSeen: now()})
 			}
-			if len(seen) >= 40 {
+			if len(seen) >= 80 {
 				break
 			}
 		}

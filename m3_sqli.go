@@ -173,7 +173,8 @@ func sqliReplay(ctx context.Context, c *Case) ([]M3Probe, error) {
 	param := names[0]
 	probes := []M3Probe{}
 	send := func(label, value string) error {
-		r, err := m3Replay(ctx, c, s.Method, m3SetQuery(s.URL, param, value), "", nil, label)
+		target, body := m3SetParam(s, s.Method, param, value)
+		r, err := m3Replay(ctx, c, s.Method, target, body, nil, label)
 		if err != nil {
 			return err
 		}

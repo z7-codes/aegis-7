@@ -14,7 +14,7 @@ import (
 
 func normalizedConvergenceJSON(t *testing.T, r ConvergenceReport) string {
 	t.Helper()
-	r.GeneratedAt = r.GeneratedAt.Truncate(0)
+	r.GeneratedAt = r.GeneratedAt.Truncate(time.Second)
 	b, err := json.Marshal(r)
 	if err != nil {
 		t.Fatalf("marshal report: %v", err)

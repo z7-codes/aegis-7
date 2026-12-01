@@ -355,6 +355,17 @@ func m3SetQuery(rawURL, name, value string) string {
 	return u.String()
 }
 
+func m3SetParam(s Surface, method, param, value string) (rawURL, body string) {
+	method = strings.ToUpper(strings.TrimSpace(method))
+	if method == "POST" || method == "PUT" || method == "PATCH" {
+		// Send as JSON body
+		obj := map[string]any{param: value}
+		b, _ := json.Marshal(obj)
+		return s.URL, string(b)
+	}
+	return m3SetQuery(s.URL, param, value), ""
+}
+
 // m3StripQuery removes one observed parameter so a baseline can be replayed
 // against the same route without the suspect value.
 func m3StripQuery(rawURL, name string) string {
@@ -391,10 +402,73 @@ func m3QueryNames(s Surface) []string {
 	return out
 }
 
+func m3BodyParamNames(s Surface) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	add := func(name string) {
+		name = strings.TrimSpace(name)
+		if name == "" || seen[name] {
+			return
+		}
+		seen[name] = true
+		out = append(out, name)
+	}
+	for _, p := range s.Params {
+		in := strings.ToLower(strings.TrimSpace(p.In))
+		if (in == "body" || in == "form" || in == "json") && p.Name != "" {
+			add(p.Name)
+		}
+	}
+	body := strings.TrimSpace(s.Body)
+	if strings.HasPrefix(body, "{") {
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(body), &obj); err == nil {
+			for k := range obj {
+				add(k)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func m3PathSegmentParams(s Surface) []string {
+	u, err := url.Parse(strings.TrimSpace(s.URL))
+	if err != nil {
+		return nil
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	seen := map[string]bool{}
+	out := []string{}
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" || seen[p] {
+			continue
+		}
+		// harvest segments that look like param names or identifiers
+		lp := strings.ToLower(p)
+		if lp == "email" || lp == "password" || lp == "user" || lp == "id" || lp == "search" || lp == "name" || lp == "token" || lp == "redirect" {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // m3QueryCandidates keeps observed parameter names first and only falls back
-// to all query keys from the same captured URL. It never invents new routes.
+// to all query/body/path keys from the same captured surface. It never invents new routes.
 func m3QueryCandidates(s Surface, preferred []string) []string {
 	names := m3QueryNames(s)
+	for _, n := range m3BodyParamNames(s) {
+		names = append(names, n)
+	}
+	for _, n := range m3PathSegmentParams(s) {
+		names = append(names, n)
+	}
+	defaults := []string{"email", "password", "user", "id", "search", "name", "token", "redirect"}
+	for _, d := range defaults {
+		names = append(names, d)
+	}
 	out := []string{}
 	seen := map[string]bool{}
 	for _, want := range preferred {

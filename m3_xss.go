@@ -116,7 +116,8 @@ func xssReflectReplay(ctx context.Context, c *Case, payload string) ([]M3Probe, 
 	param := names[0]
 	probes := []M3Probe{}
 	for _, variant := range xssVariants(payload) {
-		r, err := m3Replay(ctx, c, s.Method, m3SetQuery(s.URL, param, variant), "", nil, "reflection:"+variant)
+		target, body := m3SetParam(s, s.Method, param, variant)
+		r, err := m3Replay(ctx, c, s.Method, target, body, nil, "reflection:"+variant)
 		if err != nil {
 			return probes, err
 		}
