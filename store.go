@@ -59,6 +59,7 @@ type Engagement struct {
 	Mode           string            `json:"mode,omitempty"`
 	MaxRPS         int               `json:"maxRps"`
 	MaxRequests    int               `json:"maxRequests,omitempty"`
+	RequestsUsed   int               `json:"requestsUsed,omitempty"`
 	Headers        map[string]string `json:"headers,omitempty"`
 	Scope          []string          `json:"scope,omitempty"`
 	Exclusions     []string          `json:"exclusions,omitempty"`

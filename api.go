@@ -1735,18 +1735,41 @@ func (s *Server) bolaCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	// Scope guard
 	host := hostFromValue(rawURL)
+	inScope := true
 	s.store.View(func(st *State) {
 		if host != "" && len(st.Engagement.Scope) > 0 && !hostInScope(host, st.Engagement.Scope, st.Engagement.Exclusions) {
-			host = ""
+			inScope = false
 		}
 	})
-	_ = host
+	if !inScope {
+		apiError(w, 400, "target out of scope")
+		return
+	}
+	// Budget gate: cost 2 requests, decrement engagement remaining.
+	const bolaCost = 2
+	if err := s.store.Update(func(st *State) error {
+		remaining := st.Engagement.MaxRequests - st.Engagement.RequestsUsed
+		if st.Engagement.MaxRequests > 0 && remaining < bolaCost {
+			return fmt.Errorf("budget exceeded: need %d requests, %d remaining", bolaCost, remaining)
+		}
+		st.Engagement.RequestsUsed += bolaCost
+		return nil
+	}); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+
 	res, err := s.checkBOLA(r.Context(), method, rawURL, in.Body, in.Headers, primary, secondary)
 	if err != nil {
 		apiError(w, 400, err.Error())
 		return
 	}
-	// If verified, also record a finding-shaped evidence note in logs? keep simple.
+	// Write step record with tool "bola-check".
+	s.appendStepRecord(StepRecord{
+		At: now(), Candidate: "bola-check", Tool: "bola-check",
+		Status: "done", Verdict: res.Status, Evidence: res.Evidence,
+		Reason: res.Reason, Requests: bolaCost,
+	})
 	writeJSON(w, 200, res)
 }
 
