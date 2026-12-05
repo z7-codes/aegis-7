@@ -42,6 +42,15 @@ func validEngagementMode(v string) bool {
 	}
 }
 
+type Constraints struct {
+	MaxRPS          int  `json:"maxRps"`
+	NoCrawl         bool `json:"noCrawl"`
+	NoNuclei        bool `json:"noNuclei"`
+	NoDirBrute      bool `json:"noDirBrute"`
+	RequestBudget   int  `json:"requestBudget"`
+	AllowStateChange bool `json:"allowStateChange"`
+}
+
 // Engagement holds the rules of engagement for the active program. The
 // console refuses to build identified HTTP commands until Username is set.
 type Engagement struct {
@@ -57,6 +66,7 @@ type Engagement struct {
 	HardMode       bool              `json:"hardMode,omitempty"`
 	MinRationale   int               `json:"minRationale,omitempty"`
 	DedupeTTLHours int               `json:"dedupeTtlHours,omitempty"`
+	Constraints    Constraints       `json:"constraints,omitempty"`
 }
 
 type Session struct {
@@ -257,6 +267,7 @@ type State struct {
 	Logs         []*LogEntry     `json:"logs"`
 	Tools        []*ToolDef      `json:"tools"`
 	Fingerprints []*Fingerprint  `json:"fingerprints"`
+	Identities   *IdentityRef    `json:"identities,omitempty"`
 }
 
 // Store is the single source of truth. All handlers go through it.

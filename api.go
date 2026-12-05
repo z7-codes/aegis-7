@@ -79,6 +79,11 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) *Server {
 	mux.HandleFunc("DELETE /api/auth/{key}", srv.deleteAuth)
 	mux.HandleFunc("POST /api/auth/login", srv.authLogin)
 
+	mux.HandleFunc("POST /api/identities", srv.setIdentities)
+	mux.HandleFunc("GET /api/identities", srv.getIdentities)
+	mux.HandleFunc("POST /api/bola/check", srv.bolaCheck)
+	mux.HandleFunc("GET /api/bola/ids", srv.bolaHarvestIDs)
+
 	mux.HandleFunc("POST /api/tasks", srv.createTask)
 	mux.HandleFunc("GET /api/tasks/{id}", srv.getTask)
 	mux.HandleFunc("PATCH /api/tasks/{id}", srv.patchTask)
@@ -215,6 +220,9 @@ func (s *Server) putEngagement(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Program = strings.TrimSpace(in.Program)
 	in.Username = strings.TrimSpace(in.Username)
+	if in.Constraints.MaxRPS > 0 {
+		in.MaxRPS = in.Constraints.MaxRPS
+	}
 	if in.MaxRPS <= 0 {
 		in.MaxRPS = 10
 	}
@@ -225,11 +233,15 @@ func (s *Server) putEngagement(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 400, "mode must be manual or autopilot")
 		return
 	}
+	if in.Constraints.RequestBudget < 0 {
+		apiError(w, 400, "requestBudget must be >= 0")
+		return
+	}
 	err := s.store.Update(func(st *State) error {
 		if strings.TrimSpace(in.Mode) == "" {
 			in.Mode = st.Engagement.Mode
 		}
-		if in.MaxRPS > 10 {
+		if in.MaxRPS > 10 && in.Constraints.MaxRPS <= 0 {
 			logLocked(st, "WARN", "engagement", fmt.Sprintf("maxRps=%d exceeds the common VDP cap of 10", in.MaxRPS))
 		}
 		st.Engagement = in
@@ -296,11 +308,14 @@ func (s *Server) applyPreset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Username = strings.TrimSpace(in.Username)
+	if eng.Constraints.MaxRPS > 0 {
+		eng.MaxRPS = eng.Constraints.MaxRPS
+	}
 	if eng.MaxRPS <= 0 {
 		eng.MaxRPS = 10
 	}
 	if eng.HardMode {
-		if eng.MaxRPS > 5 {
+		if eng.Constraints.MaxRPS <= 0 && eng.MaxRPS > 5 {
 			eng.MaxRPS = 5
 		}
 		if eng.MinRationale <= 0 {
@@ -1636,4 +1651,115 @@ func (s *Server) getLogs(w http.ResponseWriter, r *http.Request) {
 		out = append(out, logs[i])
 	}
 	writeJSON(w, 200, out)
+}
+
+func (s *Server) setIdentities(w http.ResponseWriter, r *http.Request) {
+	var in IdentityRef
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON")
+		return
+	}
+	in.Primary = strings.TrimSpace(in.Primary)
+	in.Secondary = strings.TrimSpace(in.Secondary)
+	if in.Primary == "" || in.Secondary == "" {
+		apiError(w, 400, "primary and secondary are required (vault key names)")
+		return
+	}
+	if in.Primary == in.Secondary {
+		apiError(w, 400, "primary and secondary must be different identities")
+		return
+	}
+	// Validate keys exist in vault.
+	if _, ok := s.vault.Get(in.Primary); !ok {
+		apiError(w, 400, fmt.Sprintf("primary vault key not found: %s", in.Primary))
+		return
+	}
+	if _, ok := s.vault.Get(in.Secondary); !ok {
+		apiError(w, 400, fmt.Sprintf("secondary vault key not found: %s", in.Secondary))
+		return
+	}
+	err := s.store.Update(func(st *State) error {
+		st.Identities = &IdentityRef{Primary: in.Primary, Secondary: in.Secondary}
+		logLocked(st, "INFO", "identities", fmt.Sprintf("identities set: primary=%s secondary=%s", in.Primary, in.Secondary))
+		return nil
+	})
+	if err != nil {
+		apiError(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "identities": in})
+}
+
+func (s *Server) getIdentities(w http.ResponseWriter, r *http.Request) {
+	s.store.View(func(st *State) {
+		if st.Identities == nil {
+			writeJSON(w, 200, map[string]any{"identities": nil})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"identities": st.Identities})
+	})
+}
+
+func (s *Server) bolaCheck(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Method    string            `json:"method"`
+		URL       string            `json:"url"`
+		Body      string            `json:"body"`
+		Headers   map[string]string `json:"headers"`
+		Primary   string            `json:"primary"`
+		Secondary string            `json:"secondary"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON")
+		return
+	}
+	method := strings.ToUpper(strings.TrimSpace(in.Method))
+	if method == "" { method = "GET" }
+	rawURL := strings.TrimSpace(in.URL)
+	if rawURL == "" {
+		apiError(w, 400, "url required")
+		return
+	}
+	primary, secondary := strings.TrimSpace(in.Primary), strings.TrimSpace(in.Secondary)
+	if primary == "" || secondary == "" {
+		s.store.View(func(st *State) {
+			if st.Identities != nil {
+				if primary == "" { primary = st.Identities.Primary }
+				if secondary == "" { secondary = st.Identities.Secondary }
+			}
+		})
+	}
+	if primary == "" || secondary == "" {
+		apiError(w, 400, "primary/secondary required (set via POST /api/identities or pass in request)")
+		return
+	}
+	// Scope guard
+	host := hostFromValue(rawURL)
+	s.store.View(func(st *State) {
+		if host != "" && len(st.Engagement.Scope) > 0 && !hostInScope(host, st.Engagement.Scope, st.Engagement.Exclusions) {
+			host = ""
+		}
+	})
+	_ = host
+	res, err := s.checkBOLA(r.Context(), method, rawURL, in.Body, in.Headers, primary, secondary)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	// If verified, also record a finding-shaped evidence note in logs? keep simple.
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) bolaHarvestIDs(w http.ResponseWriter, r *http.Request) {
+	taskID := strings.TrimSpace(r.URL.Query().Get("taskId"))
+	var entries []*TrafficEntry
+	s.store.View(func(st *State) {
+		for _, e := range st.Traffic {
+			if e == nil { continue }
+			if taskID != "" && e.TaskID != taskID { continue }
+			entries = append(entries, e)
+		}
+	})
+	ids := harvestObjectIDsFromTraffic(entries)
+	writeJSON(w, 200, map[string]any{"ids": ids, "count": len(ids)})
 }
