@@ -50,12 +50,20 @@ func openRedirectReplay(ctx context.Context, c *Case) ([]M3Probe, error) {
 		external = "https://aegis-attacker.example/phish"
 	}
 	probes := []M3Probe{}
-	baseline, err := m3ReplayNoFollow(ctx, c, s.Method, m3SetQuery(s.URL, param, "/aegis-safe-path"), s.Body, nil, "redirect-baseline")
+	target, body := m3SetParam(s, s.Method, param, "/aegis-safe-path")
+	if body == "" {
+		body = s.Body
+	}
+	baseline, err := m3ReplayNoFollow(ctx, c, s.Method, target, body, nil, "redirect-baseline")
 	if err != nil {
 		return probes, err
 	}
 	probes = append(probes, m3Record(c, "redirect-baseline", "/aegis-safe-path", baseline))
-	probe, err := m3ReplayNoFollow(ctx, c, s.Method, m3SetQuery(s.URL, param, external), s.Body, nil, "redirect-probe")
+	target2, body2 := m3SetParam(s, s.Method, param, external)
+	if body2 == "" {
+		body2 = s.Body
+	}
+	probe, err := m3ReplayNoFollow(ctx, c, s.Method, target2, body2, nil, "redirect-probe")
 	if err != nil {
 		return probes, err
 	}

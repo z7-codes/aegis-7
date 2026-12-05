@@ -76,6 +76,8 @@ are never guessed around.
 | Whitebox source evidence (`semgrep`, `trufflehog`, `git`) | Tools registry |
 | `validatedBy: human` gate on findings | Findings page |
 | Hunter advisor + attack-pattern playbooks + impact triage | Hunt page, `/api/hunt/*` |
+| Deterministic traffic validators with evidence-only verdicts | `/api/traffic/validate` |
+| Validated tool packs: 88 argv-only adapters | Tools Registry, `tools_packs.json` |
 | Authenticated testing via credential vault | `/api/auth`, session and bearer tools |
 | Any Linux PATH tool via argv template | Tools Registry |
 | Local duplicate reduction by fingerprint | Findings, report generation |
@@ -98,12 +100,36 @@ are never guessed around.
 Full detail: [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md) and
 [`docs/SCOPE-MODEL.md`](docs/SCOPE-MODEL.md).
 
+## Known caveats
+
+- **Chromium XSS proof ceiling.** `confirmXSS` gives headless Chromium a 45 s
+  deadline. An earlier 12 s deadline produced a failure that was not reproduced
+  when reverted, so the root cause is unconfirmed. The larger bound is a ceiling,
+  not a proven fix; XSS-class verdicts obtained while that question is open stay
+  provisional.
+- **Branch state.** `m3` is ahead of `main` and is not merged. The merge is a
+  release decision requiring operator sign-off. Benchmark results and the caveats
+  here describe `m3`, not the default branch.
+- **IPv6 host notation.** Bracketed IPv6 literals with an optional port (for
+  example `[2001:db8::1]:8080`) are normalized correctly. A bare, unbracketed
+  IPv6 address used as an exact scope or exclusion rule is still split at the
+  first colon; write it in bracketed form or as a CIDR rule such as
+  `2001:db8::1/128`.
+
 ## Tools registry
 
-`tools.json` ships adapters for `subfinder`, `dnsx`, `dig`, `curl-crtsh`,
-`httpx`, `ffuf`, `feroxbuster`, `nuclei`, `nmap` (lab-only), `curl`, `jq`,
-`python3`, `semgrep`, `trufflehog`, `git`, `whoami`, `uname`, `csprecon` and
-`spikee-generate`, plus the identified-HTTP and vault-backed request family.
+`tools.json` ships 48 adapters for `subfinder`, `dnsx`, `dig`, `dns-txt`,
+`dns-cname`, `dns-ns`, `curl-crtsh`, `httpx`, `ffuf`, `feroxbuster`, `nuclei`, `nmap` (lab-only),
+`curl`, `jq`, `python3`, `semgrep`, `trufflehog`, `git`, `whoami`, `uname`,
+`csprecon` and `spikee-generate`, plus the identified-HTTP family (including
+JSON and custom-header GET/HEAD variants) and vault-backed request family.
+
+`tools_packs.json` adds 40 more read-only adapters in five validated packs:
+passive DNS/whois, web GET/HEAD/OPTIONS, local source analyzers, binary
+inspection, and connected-device inspection. Packs are not trusted by name: each
+tool must pass the same argv/placeholder/forbidden-argument contract as a custom
+tool, stay low/medium risk and under 180 seconds, and avoid duplicate names.
+Every adapter records its `pack` provenance. The registry now exposes 88 tools.
 
 Add anything else from the Tools Registry page:
 
@@ -144,6 +170,25 @@ The same plan can be previewed for an ingested target with
 For HTTP targets, supply `--username` or `--engagement` so identified HTTP
 tools can be rendered. For queuing, the target state file must have the
 engagement username set; the CLI flag only affects the preview plan.
+
+## Autopilot
+
+Autopilot runs a single `step()` loop (discover → rank → step → verdict → persist → decay → next)
+using the same safety checks as manual approvals. Manual mode remains the default and manual advice
+behavior stays unchanged.
+
+CLI:
+
+```bash
+aegis-7 autopilot --target http://127.0.0.1:8888 --scope scope.txt --budget 20 --max-minutes 20
+```
+
+API: `POST /api/autopilot/start`, `POST /api/autopilot/stop`, `GET /api/autopilot/status`.
+The console header toggle calls `POST /api/engagement/mode`.
+
+Hard stops: request budget, MaxRPS rate gate, 3 consecutive inconclusive, 2 consecutive rejected on the
+same signature, wall-clock cap, and operator stop between steps. Reportable verified findings are written
+as draft JSONL records with replay/evidence; autopilot never marks findings validated or original.
 
 ## API
 

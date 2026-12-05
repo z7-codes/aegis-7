@@ -28,6 +28,8 @@ type ssrfOracle struct{}
 
 func (ssrfOracle) ID() string { return "oracle-ssrf" }
 
+func (ssrfOracle) ProbeCost() int { return 3 }
+
 func (ssrfOracle) Verify(ctx context.Context, c *Case) OracleResult {
 	if c == nil {
 		return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
@@ -151,7 +153,8 @@ func ssrfReplay(ctx context.Context, c *Case, token string) ([]M3Probe, error) {
 	param := names[0]
 	probes := []M3Probe{}
 	send := func(label, value string) error {
-		r, err := m3Replay(ctx, c, s.Method, m3SetQuery(s.URL, param, value), "", nil, label)
+		target, body := m3SetParam(s, s.Method, param, value)
+		r, err := m3Replay(ctx, c, s.Method, target, body, nil, label)
 		if err != nil {
 			return err
 		}

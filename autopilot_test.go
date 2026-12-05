@@ -1,0 +1,189 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func newAutopilotTestServer(t *testing.T) *Server {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := NewStore(filepath.Join(dir, "state.json"), Brand{Name: "AEGIS-7"}, defaultTools())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.Update(func(st *State) error { st.Engagement.Username = "test"; return nil })
+	return newServer(store, http.NotFoundHandler(), nil)
+}
+
+func waitAutopilotDone(t *testing.T, srv *Server) *AutopilotRun {
+	t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for time.Now().Before(deadline) {
+		rt := srv.autopilotRuntime()
+		if rt != nil {
+			select {
+			case <-rt.done:
+				return srv.autopilotStatusSnapshot()
+			default:
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("autopilot did not finish")
+	return nil
+}
+
+func TestAutopilotStopsOnBudget(t *testing.T) {
+	var hits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, "<html><body>ok %s</body></html>", r.URL.RawQuery)
+	}))
+	defer ts.Close()
+
+	srv := newAutopilotTestServer(t)
+	_, err := srv.startAutopilot(AutopilotConfig{Target: ts.URL, Scope: []string{strings.TrimPrefix(ts.URL, "http://")}, Budget: 3, MaxMinutes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := waitAutopilotDone(t, srv)
+	if run.StopReason != "budget" && run.StopReason != "no-candidates" && run.StopReason != "consecutive-inconclusive" {
+		t.Fatalf("unexpected stop reason: %+v", run)
+	}
+	if run.RequestsUsed > 3 {
+		t.Fatalf("budget exceeded: %+v", run)
+	}
+	if hits.Load() > 3 {
+		t.Fatalf("too many hits: %d", hits.Load())
+	}
+}
+
+func TestAutopilotStopMidRun(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		<-release
+		fmt.Fprintln(w, "ok")
+	}))
+	defer ts.Close()
+	srv := newAutopilotTestServer(t)
+	_, err := srv.startAutopilot(AutopilotConfig{Target: ts.URL, Scope: []string{strings.TrimPrefix(ts.URL, "http://")}, Budget: 10, MaxMinutes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no request started")
+	}
+	// Stop should be honoured between steps; current request is in-flight.
+	req := httptest.NewRequest(http.MethodPost, "/api/autopilot/stop", nil)
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("stop code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	close(release)
+	run := waitAutopilotDone(t, srv)
+	if run.Status != "stopped" && run.Status != "done" {
+		t.Fatalf("bad status: %+v", run)
+	}
+}
+
+func TestAutopilotExcludedHostGetsZeroRequests(t *testing.T) {
+	var excludedHits atomic.Int32
+	excluded := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		excludedHits.Add(1)
+		fmt.Fprintln(w, "excluded")
+	}))
+	defer excluded.Close()
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `<html><a href="%s/secret">x</a></html>`, excluded.URL)
+	}))
+	defer target.Close()
+
+	srv := newAutopilotTestServer(t)
+	// Set exclusions on engagement.
+	_ = srv.store.Update(func(st *State) error {
+		st.Engagement.Exclusions = []string{strings.TrimPrefix(excluded.URL, "http://")}
+		return nil
+	})
+	_, err := srv.startAutopilot(AutopilotConfig{Target: target.URL, Scope: []string{strings.TrimPrefix(target.URL, "http://")}, Budget: 4, MaxMinutes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = waitAutopilotDone(t, srv)
+	if excludedHits.Load() != 0 {
+		t.Fatalf("excluded host received %d requests", excludedHits.Load())
+	}
+}
+
+func TestAutopilotUnreachableAnd500NoPanic(t *testing.T) {
+	srv := newAutopilotTestServer(t)
+	_, err := srv.startAutopilot(AutopilotConfig{Target: "http://127.0.0.1:1", Scope: []string{"127.0.0.1"}, Budget: 3, MaxMinutes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := waitAutopilotDone(t, srv)
+	if run == nil {
+		t.Fatal("nil run")
+	}
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+		fmt.Fprintln(w, "nope")
+	}))
+	defer ts.Close()
+	srv2 := newAutopilotTestServer(t)
+	_, err = srv2.startAutopilot(AutopilotConfig{Target: ts.URL, Scope: []string{strings.TrimPrefix(ts.URL, "http://")}, Budget: 3, MaxMinutes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run2 := waitAutopilotDone(t, srv2)
+	if run2 == nil {
+		t.Fatal("nil run2")
+	}
+}
+
+func TestAutopilotRecordsStepLog(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintln(w, "ok")
+	}))
+	defer ts.Close()
+	srv := newAutopilotTestServer(t)
+	_, err := srv.startAutopilot(AutopilotConfig{Target: ts.URL, Scope: []string{strings.TrimPrefix(ts.URL, "http://")}, Budget: 2, MaxMinutes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = waitAutopilotDone(t, srv)
+	path := filepath.Join(filepath.Dir(srv.store.path), "autopilot", "steps.jsonl")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("missing step log: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) == 0 {
+		t.Fatal("no step records")
+	}
+	var rec StepRecord
+	if err := json.Unmarshal([]byte(lines[0]), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Tool == "" || rec.Status == "" || rec.At == "" {
+		t.Fatalf("bad step record: %+v", rec)
+	}
+}

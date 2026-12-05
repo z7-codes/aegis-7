@@ -25,6 +25,9 @@ func defaultTools() []*ToolDef {
 	if err := json.Unmarshal(defaultToolsJSON, &tools); err != nil {
 		return []*ToolDef{}
 	}
+	for _, pack := range defaultToolPacks() {
+		tools = append(tools, pack.Tools...)
+	}
 	return tools
 }
 
@@ -169,6 +172,14 @@ func hostFromValue(v string) string {
 		u, err := url.Parse(v)
 		if err == nil {
 			return strings.ToLower(u.Hostname())
+		}
+	}
+	// A bracketed IPv6 literal may carry a port after the closing bracket.
+	// Strip the brackets before the generic colon splitter so the colons in
+	// the address are not mistaken for a port separator.
+	if strings.HasPrefix(v, "[") {
+		if i := strings.Index(v, "]"); i > 0 {
+			return strings.ToLower(v[1:i])
 		}
 	}
 	if i := strings.IndexAny(v, "/:?"); i > 0 {

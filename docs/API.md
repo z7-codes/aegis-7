@@ -1,16 +1,77 @@
 # API
 
-All routes are JSON. `GET /api/state` returns the full snapshot.
+All routes are JSON. `GET /api/state` returns the full snapshot. The console
+binds to `127.0.0.1` by default and has no built-in authentication; do not expose
+it directly.
 
-## Tasks and targets
+## Meta and state
 
-`POST /api/targets/classify` · `POST /api/targets` · `POST /api/targets/batch` ·
-`POST /api/targets/{id}/plan`
+`GET /api/health` · `GET /api/state` · `GET /api/brand` ·
+`GET /api/logs?level=&limit=`
 
-## Tools and approvals
+## Engagement and credentials
 
+`GET /api/engagement` · `PUT /api/engagement` ·
+`POST /api/engagement/mode` (`{"mode":"manual"|"autopilot"}`) ·
+`POST /api/engagement/preset/{name}` · `GET /api/auth` · `PUT /api/auth` ·
+`DELETE /api/auth/{key}` · `POST /api/auth/login`
+
+## Autopilot
+
+`POST /api/autopilot/start` body: `{"target":"...","scope":["..."],"budget":20,"maxMinutes":20,"allowStateChange":false}` ·
+`POST /api/autopilot/stop` · `GET /api/autopilot/status`
+
+Autopilot runs the same `step()` path as manual tool execution, persists append-only step records to
+`autopilot/steps.jsonl`, and writes reportable verified findings as draft JSONL with replay and evidence.
+
+## Targets
+
+`GET /api/targets` · `POST /api/targets/classify` · `POST /api/targets` ·
+`POST /api/targets/batch` · `POST /api/targets/{id}/plan`
+
+## Tasks, notes and sessions
+
+`POST /api/tasks` · `GET /api/tasks/{id}` · `PATCH /api/tasks/{id}` ·
+`POST /api/tasks/{id}/notes` · `POST /api/tasks/{id}/toolcalls` ·
+`POST /api/tasks/{id}/sessions`
+
+## Tools, approvals and artifacts
+
+`GET /api/tools` · `POST /api/tools/refresh` · `POST /api/tools` ·
 `POST /api/tools/propose` · `POST /api/tools/run` ·
+`GET /api/tools/artifact/{approvalId}` ·
 `POST /api/tasks/{id}/approvals` · `POST /api/approvals/{id}/decide`
+
+Approval-gated work returns `201` with the approval row; no command executes
+until `POST /api/approvals/{id}/decide` approves that exact recorded action.
+
+`tools.json` and `tools_packs.json` together expose 88 argv-only adapters. A
+bundled pack is accepted only if every tool passes the same placeholder,
+forbidden-argument, risk and approval checks as a custom tool, stays at
+low/medium risk and under 180 seconds, and does not duplicate an existing name.
+Pack tools carry a `pack` field for provenance; `POST /api/tools` still validates
+operator-added definitions at the boundary.
+
+## Assets and traffic
+
+`POST /api/assets/sync` · `GET /api/assets` · `POST /api/traffic` ·
+`POST /api/traffic/{id}/link` · `GET /api/traffic/search?q=&taskId=&limit=` ·
+`GET /api/traffic/analyze?taskId=` · `POST /api/traffic/compare` ·
+`POST /api/traffic/validate`
+
+`POST /api/traffic/validate` takes `{"taskId":"...","ids":["..."]}` (either
+filter is optional) and returns deterministic `verdicts` for already-captured
+traffic. Rules cover credentialed CORS origin reflection, external-URL open
+redirects, verbatim script marker reflection, database error disclosure and
+directory-index titles. Verdicts are `candidate` or `needs-review`; they never
+create a finding, change `validatedBy`, or send a request.
+
+`POST /api/traffic/compare` takes `{"a":"<trafficId>","b":"<trafficId>"}` and
+returns a `diff` object with normalized header add/remove/change maps, status
+change flags, JSON field additions/removals, content types, lengths and capped
+body previews. Legacy fields (`statusA`, `headersAdded`, `bodyChanged`, `bodyA`,
+`bodyB`) remain for existing consumers. The endpoint is evidence-only: it sends
+no request and creates no approval.
 
 ## Convergence and combos
 
@@ -27,23 +88,28 @@ queue approvals or execute tools.
 `POST /api/hunt/advice/queue` ·
 `POST /api/hunt/triage`
 
-## Traffic
-
-`POST /api/traffic` · `GET /api/traffic/search` · `POST /api/traffic/{id}/link` ·
-`GET /api/traffic/analyze` · `POST /api/traffic/compare`
-
-## Engagement and credentials
-
-`GET /api/engagement` · `POST /api/engagement/preset/{name}` ·
-`GET /api/auth` · `PUT /api/auth` · `DELETE /api/auth/{key}` · `POST /api/auth/login`
+Advice candidates may include `validationRules` and matching `hints` when the
+underlying surface came from traffic with a deterministic validator verdict.
+That signal changes ranking only; scope, exclusions, rationale and the human
+approval gate are unchanged.
 
 ## Findings and reports
 
-`POST /api/findings` · `PATCH /api/findings/{id}` · `POST /api/reports/generate`
+`POST /api/findings` · `PATCH /api/findings/{id}` ·
+`POST /api/reports/generate` · `GET /api/reports/{id}`
+
+## Agents and LLM config
+
+`GET /api/agents` · `PUT /api/agents` · `DELETE /api/agents/{id}` ·
+`GET /api/llm` · `PUT /api/llm`
 
 ## Conventions
 
 - Errors: `{"error": "..."}` with 4xx/5xx.
-- Approval-gated work returns `201` with the approval row; nothing executes yet.
-- Text fields are redacted on write.
-- `validatedBy` is `pending` and `originality` is `unknown` until a human changes them.
+- Request bodies are limited to 4 MiB; oversized or invalid JSON is rejected.
+- Text fields are redacted on write; credentials stay in the sibling vault and
+  are never returned by `GET /api/state`.
+- `validatedBy` is `pending` and `originality` is `unknown` until a human changes
+  them.
+- Program exclusions and scope are re-checked at execution time, not only when a
+  tool call is proposed.

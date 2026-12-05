@@ -31,6 +31,8 @@ type xssOracle struct {
 
 func (o xssOracle) ID() string { return o.id }
 
+func (o xssOracle) ProbeCost() int { return 6 }
+
 func (o xssOracle) Verify(ctx context.Context, c *Case) OracleResult {
 	if c == nil {
 		return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
@@ -116,7 +118,8 @@ func xssReflectReplay(ctx context.Context, c *Case, payload string) ([]M3Probe, 
 	param := names[0]
 	probes := []M3Probe{}
 	for _, variant := range xssVariants(payload) {
-		r, err := m3Replay(ctx, c, s.Method, m3SetQuery(s.URL, param, variant), "", nil, "reflection:"+variant)
+		target, body := m3SetParam(s, s.Method, param, variant)
+		r, err := m3Replay(ctx, c, s.Method, target, body, nil, "reflection:"+variant)
 		if err != nil {
 			return probes, err
 		}
@@ -286,7 +289,15 @@ for (const value of found) {
 	for attempt := 0; attempt < 2; attempt++ {
 		attemptArgs := append([]string{}, args...)
 		attemptArgs[4] = "--user-data-dir=" + filepath.Join(dir, fmt.Sprintf("profile-%d", attempt))
-		runCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
+		// Cold headless Chromium in a constrained container can take longer
+		// than the old 12s deadline before --dump-dom returns. When that
+		// deadline fired, CommandContext sent SIGKILL ("signal: killed") and
+		// the DOM snapshot was empty, so a real execution was downgraded to
+		// SUSPECTED. This is only a ceiling: warm local runs finish in ~2-3s.
+		// Runners without a Chromium binary still fail explicitly in
+		// findChromium; this timeout does not assume a particular kernel
+		// sandbox capability.
+		runCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
 		cmd := exec.CommandContext(runCtx, binary, attemptArgs...)
 		cmd.Env = append(os.Environ(), "HOME="+dir)
 		out, err = cmd.CombinedOutput()

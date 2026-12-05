@@ -6,6 +6,8 @@ import (
 	"html"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -114,6 +116,36 @@ func TestM3GoldenFixtures(t *testing.T) {
 					}
 					if tc.Expect == VerdictRejected && Reportable(result) {
 						t.Fatalf("noise case became a finding: %+v", result)
+					}
+					if family == "xss" && tc.Expect == VerdictVerified {
+						detail := ""
+						domArtifact := ""
+						for _, ev := range result.Evidence {
+							if strings.HasSuffix(ev.Type, "-browser") {
+								detail = ev.Response
+							}
+							if ev.Type == "xss-dom-snapshot" {
+								domArtifact = ev.Artifact
+							}
+						}
+						if !strings.Contains(detail, "proof=true") {
+							t.Fatalf("verified XSS has no browser proof detail: %+v", result)
+						}
+						match := regexp.MustCompile(`dom_bytes=(\d+)`).FindStringSubmatch(detail)
+						if len(match) != 2 {
+							t.Fatalf("browser detail has no dom_bytes: %q", detail)
+						}
+						domBytes, err := strconv.Atoi(match[1])
+						if err != nil || domBytes <= 0 {
+							t.Fatalf("dom_bytes = %q, want > 0 (%q)", match[1], detail)
+						}
+						if domArtifact == "" {
+							t.Fatalf("verified XSS has no DOM snapshot artifact: %+v", result)
+						}
+						st, err := os.Stat(domArtifact)
+						if err != nil || st.Size() == 0 {
+							t.Fatalf("DOM snapshot artifact is empty or missing: %s (%v)", domArtifact, err)
+						}
 					}
 				})
 				if tc.Expect == VerdictVerified {

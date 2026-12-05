@@ -16,10 +16,17 @@ import (
 )
 
 type Server struct {
-	store  *Store
-	static http.Handler
-	rate   *rateGate
-	vault  *CredentialVault
+	store       *Store
+	static      http.Handler
+	rate        *rateGate
+	vault       *CredentialVault
+	handler     http.Handler
+	autopilotMu sync.Mutex
+	autopilot   *autopilotRuntime
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.handler.ServeHTTP(w, r)
 }
 
 // rateGate keeps outbound tool calls inside the program's request budget.
@@ -43,9 +50,10 @@ func (g *rateGate) wait(maxRPS int) {
 	g.last = time.Now()
 }
 
-func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handler {
+func newServer(s *Store, static http.Handler, vault *CredentialVault) *Server {
 	srv := &Server{store: s, static: static, rate: &rateGate{}, vault: vault}
 	mux := http.NewServeMux()
+	_ = srv
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "AEGIS-7", "footer": "Built for Z7"})
@@ -57,6 +65,7 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 	mux.HandleFunc("GET /api/brand", srv.getBrand)
 	mux.HandleFunc("GET /api/engagement", srv.getEngagement)
 	mux.HandleFunc("PUT /api/engagement", srv.putEngagement)
+	mux.HandleFunc("POST /api/engagement/mode", srv.setEngagementMode)
 	mux.HandleFunc("POST /api/engagement/preset/{name}", srv.applyPreset)
 
 	mux.HandleFunc("GET /api/targets", srv.listTargets)
@@ -69,6 +78,11 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 	mux.HandleFunc("PUT /api/auth", srv.putAuth)
 	mux.HandleFunc("DELETE /api/auth/{key}", srv.deleteAuth)
 	mux.HandleFunc("POST /api/auth/login", srv.authLogin)
+
+	mux.HandleFunc("POST /api/identities", srv.setIdentities)
+	mux.HandleFunc("GET /api/identities", srv.getIdentities)
+	mux.HandleFunc("POST /api/bola/check", srv.bolaCheck)
+	mux.HandleFunc("GET /api/bola/ids", srv.bolaHarvestIDs)
 
 	mux.HandleFunc("POST /api/tasks", srv.createTask)
 	mux.HandleFunc("GET /api/tasks/{id}", srv.getTask)
@@ -95,8 +109,13 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 	mux.HandleFunc("GET /api/traffic/search", srv.searchTraffic)
 	mux.HandleFunc("GET /api/traffic/analyze", srv.analyzeTraffic)
 	mux.HandleFunc("POST /api/traffic/compare", srv.compareTraffic)
+	mux.HandleFunc("POST /api/traffic/validate", srv.validateTraffic)
 
 	mux.HandleFunc("POST /api/combo/plan", srv.comboPlanHandler)
+
+	mux.HandleFunc("POST /api/autopilot/start", srv.autopilotStart)
+	mux.HandleFunc("POST /api/autopilot/stop", srv.autopilotStop)
+	mux.HandleFunc("GET /api/autopilot/status", srv.autopilotStatus)
 
 	mux.HandleFunc("GET /api/hunt/playbooks", srv.listHuntPlaybooks)
 	mux.HandleFunc("GET /api/hunt/advice", srv.huntAdviceHandler)
@@ -117,7 +136,10 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) http.Handl
 	mux.HandleFunc("GET /api/logs", srv.getLogs)
 
 	mux.Handle("/", srv.staticOr404())
-	return withCORS(mux)
+	// Wrap with CORS at the outer handler.
+	cors := withCORS(mux)
+	srv.handler = cors
+	return srv
 }
 
 // staticOr404 keeps unknown API paths from silently returning the SPA HTML.
@@ -198,18 +220,32 @@ func (s *Server) putEngagement(w http.ResponseWriter, r *http.Request) {
 	}
 	in.Program = strings.TrimSpace(in.Program)
 	in.Username = strings.TrimSpace(in.Username)
+	if in.Constraints.MaxRPS > 0 {
+		in.MaxRPS = in.Constraints.MaxRPS
+	}
 	if in.MaxRPS <= 0 {
 		in.MaxRPS = 10
 	}
 	if in.Headers == nil {
 		in.Headers = map[string]string{}
 	}
+	if strings.TrimSpace(in.Mode) != "" && !validEngagementMode(in.Mode) {
+		apiError(w, 400, "mode must be manual or autopilot")
+		return
+	}
+	if in.Constraints.RequestBudget < 0 {
+		apiError(w, 400, "requestBudget must be >= 0")
+		return
+	}
 	err := s.store.Update(func(st *State) error {
-		if in.MaxRPS > 10 {
+		if strings.TrimSpace(in.Mode) == "" {
+			in.Mode = st.Engagement.Mode
+		}
+		if in.MaxRPS > 10 && in.Constraints.MaxRPS <= 0 {
 			logLocked(st, "WARN", "engagement", fmt.Sprintf("maxRps=%d exceeds the common VDP cap of 10", in.MaxRPS))
 		}
 		st.Engagement = in
-		logLocked(st, "INFO", "engagement", fmt.Sprintf("engagement updated: %s (user %s, %d req/s)", in.Program, in.Username, in.MaxRPS))
+		logLocked(st, "INFO", "engagement", fmt.Sprintf("engagement updated: %s (user %s, %d req/s, mode %s)", in.Program, in.Username, in.MaxRPS, in.Mode))
 		return nil
 	})
 	if err != nil {
@@ -217,6 +253,33 @@ func (s *Server) putEngagement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, in)
+}
+
+func (s *Server) setEngagementMode(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Mode string `json:"mode"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON: "+err.Error())
+		return
+	}
+	in.Mode = strings.ToLower(strings.TrimSpace(in.Mode))
+	if !validEngagementMode(in.Mode) {
+		apiError(w, 400, "mode must be manual or autopilot")
+		return
+	}
+	var out Engagement
+	err := s.store.Update(func(st *State) error {
+		st.Engagement.Mode = in.Mode
+		out = st.Engagement
+		logLocked(st, "INFO", "engagement", fmt.Sprintf("execution mode set to %s", in.Mode))
+		return nil
+	})
+	if err != nil {
+		apiError(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, out)
 }
 
 // applyPreset loads a bundled rules-of-engagement preset and creates/updates
@@ -245,11 +308,14 @@ func (s *Server) applyPreset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Username = strings.TrimSpace(in.Username)
+	if eng.Constraints.MaxRPS > 0 {
+		eng.MaxRPS = eng.Constraints.MaxRPS
+	}
 	if eng.MaxRPS <= 0 {
 		eng.MaxRPS = 10
 	}
 	if eng.HardMode {
-		if eng.MaxRPS > 5 {
+		if eng.Constraints.MaxRPS <= 0 && eng.MaxRPS > 5 {
 			eng.MaxRPS = 5
 		}
 		if eng.MinRationale <= 0 {
@@ -265,6 +331,9 @@ func (s *Server) applyPreset(w http.ResponseWriter, r *http.Request) {
 			eng.Username = in.Username
 		} else if st.Engagement.Username != "" {
 			eng.Username = st.Engagement.Username
+		}
+		if !validEngagementMode(eng.Mode) {
+			eng.Mode = st.Engagement.Mode
 		}
 		st.Engagement = eng
 		var task *Task
@@ -690,6 +759,10 @@ func (s *Server) addTool(w http.ResponseWriter, r *http.Request) {
 	if t.Category == "" {
 		t.Category = "custom"
 	}
+	if err := validateToolDefinition(&t); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
 	t.Enabled = true
 	if p, err := exec.LookPath(t.Binary); err == nil {
 		t.Detected, t.Path = true, p
@@ -831,146 +904,18 @@ func (s *Server) runTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var argv []string
-	var toolCopy ToolDef
-	var taskID string
-	var maxRPS int
-	err := s.store.Update(func(st *State) error {
-		a := findApproval(st, in.ApprovalID)
-		if a == nil {
-			return fmt.Errorf("approval not found")
-		}
-		if a.Status != "approved" {
-			return fmt.Errorf("approval not granted (status: %s)", a.Status)
-		}
-		t := findTask(st, a.TaskID)
-		if t == nil {
-			return fmt.Errorf("task not found")
-		}
-		var call *ToolCall
-		for i := range t.ToolCalls {
-			if t.ToolCalls[i].ApprovalID == a.ID {
-				call = &t.ToolCalls[i]
-				break
-			}
-		}
-		if call == nil {
-			return fmt.Errorf("tool call not found")
-		}
-		if call.Status == "running" || call.Status == "done" {
-			return fmt.Errorf("tool call already executed")
-		}
-		var def *ToolDef
-		for _, d := range st.Tools {
-			if d.Name == call.Tool {
-				def = d
-				break
-			}
-		}
-		if def == nil {
-			return fmt.Errorf("tool not registered: %s", call.Tool)
-		}
-		if !def.Enabled {
-			return fmt.Errorf("tool disabled since proposal: %s", call.Tool)
-		}
-		toolCopy = *def
-		eng := st.Engagement
-		maxRPS = eng.MaxRPS
-		params := call.Params
-		if params == nil {
-			params = map[string]string{}
-		}
-		// Rebuild from the current registry and re-check scope at execution time.
-		fresh, err := buildArgs(def, params, t, eng)
-		if err != nil {
-			return fmt.Errorf("proposal no longer valid: %w", err)
-		}
-		if err := safetyForTask(t.Kind, fresh, params, t.Scope, eng.Exclusions); err != nil {
-			return fmt.Errorf("safety re-check failed: %w", err)
-		}
-		argv, err = expandAuth(fresh, s.vault)
-		if err != nil {
-			return err
-		}
-		// Keep the vault-placeholder form in state; never persist expanded secrets.
-		call.Args = append([]string{}, redactSecretsAll(fresh)...)
-		call.Command = strings.Join(call.Args, " ")
-		call.Params = redactSecretsMap(params)
-		taskID = t.ID
-		call.Status = "running"
-		t.Status = "running"
-		t.UpdatedAt = now()
-		logLocked(st, "INFO", "tools", fmt.Sprintf("executing approved tool: %s", call.Tool))
-		return nil
+	// Manual mode calls the same step() the autopilot loop calls, once per
+	// human approval. All buildArgs/safety/execution logic lives in step().
+	_, result, _, _, state := s.step(nil, StepCandidate{
+		ApprovalID: in.ApprovalID,
+		Mode:       EngagementModeManual,
 	})
-	if err != nil {
-		apiError(w, 400, err.Error())
+	if state == stepStateBlocked {
+		apiError(w, 400, result.Result)
 		return
 	}
-
-	s.rate.wait(maxRPS)
-	stdout, stderr, code, truncated, elapsed, runErr := runCommand(&toolCopy, argv)
-	// Raw output can contain Set-Cookie, tokens or the submitted password.
-	// Redact before any of it reaches state, notes, evidence or the API response.
-	stdout = redactSecrets(stdout)
-	stderr = redactSecrets(stderr)
-	output := strings.TrimSpace(stdout)
-	if output == "" {
-		output = strings.TrimSpace(stderr)
-	}
-	fullOutput := output
-	artifactPath, artifactErr := s.store.saveOutputArtifact(taskID, in.ApprovalID, fullOutput)
-
-	var result ToolCall
-	err = s.store.Update(func(st *State) error {
-		t := findTask(st, taskID)
-		if t == nil {
-			return fmt.Errorf("task not found")
-		}
-		var call *ToolCall
-		for i := range t.ToolCalls {
-			if t.ToolCalls[i].ApprovalID == in.ApprovalID {
-				call = &t.ToolCalls[i]
-				break
-			}
-		}
-		if call == nil {
-			return fmt.Errorf("tool call not found")
-		}
-		call.Status = "done"
-		if runErr != nil {
-			call.Status = "failed"
-		}
-		call.ExitCode = code
-		call.Truncated = truncated || len(fullOutput) > 10000
-		call.DurationMS = elapsed.Milliseconds()
-		call.Result = truncate(fullOutput, 10000)
-		call.OutputFile = artifactPath
-		if artifactErr != nil {
-			t.Notes = append(t.Notes, Note{ID: newID("note"), Author: "tool:artifact", Kind: "observation", Body: "Full output artifact could not be saved: " + artifactErr.Error(), At: now()})
-		}
-		if strings.TrimSpace(stderr) != "" {
-			t.Notes = append(t.Notes, Note{ID: newID("note"), Author: "tool:stderr", Kind: "observation", Body: truncate(stderr, 4000), At: now()})
-		}
-		if code == 0 && strings.TrimSpace(stdout) != "" && call.Status == "done" {
-			scope := t.Scope
-			if len(scope) == 0 {
-				scope = st.Engagement.Scope
-			}
-			count := ingestOutput(st, t, call.Tool, stdout, call.Params, st.Engagement.Exclusions, scope)
-			logLocked(st, "INFO", "tools", fmt.Sprintf("tool %s completed in %s; %d new assets", call.Tool, elapsed.Round(1e6), count))
-		} else {
-			logLocked(st, "ERROR", "tools", fmt.Sprintf("tool %s exited %d: %v", call.Tool, code, runErr))
-		}
-		t.UpdatedAt = now()
-		if t.Status != "awaiting_approval" {
-			t.Status = "planned"
-		}
-		result = *call
-		return nil
-	})
-	if err != nil {
-		apiError(w, 500, err.Error())
+	if state == stepStateFailed {
+		apiError(w, 500, result.Result)
 		return
 	}
 	writeJSON(w, 200, result)
@@ -1382,37 +1327,63 @@ func (s *Server) compareTraffic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	added, removed, changed := map[string]string{}, map[string]string{}, map[string]string{}
-	keys := map[string]bool{}
-	for k := range a.ResponseHeaders {
-		keys[strings.ToLower(k)] = true
+	diff, err := diffCapturedTraffic(a, b)
+	if err != nil {
+		apiError(w, 500, err.Error())
+		return
 	}
-	for k := range b.ResponseHeaders {
-		keys[strings.ToLower(k)] = true
-	}
-	for k := range keys {
-		va, vb := headerCI(a.ResponseHeaders, k), headerCI(b.ResponseHeaders, k)
-		if va == vb {
-			continue
-		}
-		switch {
-		case va == "":
-			added[k] = vb
-		case vb == "":
-			removed[k] = va
-		default:
-			changed[k] = va + " => " + vb
-		}
-	}
-
 	writeJSON(w, 200, map[string]any{
 		"a": a.ID, "b": b.ID,
 		"statusA": a.Status, "statusB": b.Status,
-		"headersAdded": added, "headersRemoved": removed, "headersChanged": changed,
-		"bodyChanged": a.ResponseBody != b.ResponseBody,
-		"bodyA":       truncate(a.ResponseBody, 1200),
-		"bodyB":       truncate(b.ResponseBody, 1200),
+		"headersAdded": diff.Headers.Added, "headersRemoved": diff.Headers.Removed,
+		"headersChanged": diff.Headers.Changed,
+		"bodyChanged":    diff.Body.Changed,
+		"bodyA":          diff.Body.PreviewA,
+		"bodyB":          diff.Body.PreviewB,
+		"diff":           diff,
 	})
+}
+
+// validateTraffic runs deterministic rules over evidence that is already in
+// state. It intentionally has no write path: verdicts are leads for a human to
+// review, never auto-created or auto-validated findings.
+func (s *Server) validateTraffic(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		TaskID string   `json:"taskId"`
+		IDs    []string `json:"ids"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON")
+		return
+	}
+	want := map[string]bool{}
+	for _, id := range in.IDs {
+		if id != "" {
+			want[id] = true
+		}
+	}
+	entries := []*TrafficEntry{}
+	s.store.View(func(st *State) {
+		for _, e := range st.Traffic {
+			if e == nil {
+				continue
+			}
+			if len(want) > 0 {
+				if want[e.ID] {
+					entries = append(entries, e)
+				}
+				continue
+			}
+			if in.TaskID != "" && e.TaskID != in.TaskID {
+				continue
+			}
+			entries = append(entries, e)
+		}
+	})
+	if len(entries) > 200 {
+		entries = entries[:200]
+	}
+	writeJSON(w, 200, validateCapturedTraffic(entries))
 }
 
 func (s *Server) createFinding(w http.ResponseWriter, r *http.Request) {
@@ -1680,4 +1651,138 @@ func (s *Server) getLogs(w http.ResponseWriter, r *http.Request) {
 		out = append(out, logs[i])
 	}
 	writeJSON(w, 200, out)
+}
+
+func (s *Server) setIdentities(w http.ResponseWriter, r *http.Request) {
+	var in IdentityRef
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON")
+		return
+	}
+	in.Primary = strings.TrimSpace(in.Primary)
+	in.Secondary = strings.TrimSpace(in.Secondary)
+	if in.Primary == "" || in.Secondary == "" {
+		apiError(w, 400, "primary and secondary are required (vault key names)")
+		return
+	}
+	if in.Primary == in.Secondary {
+		apiError(w, 400, "primary and secondary must be different identities")
+		return
+	}
+	// Validate keys exist in vault.
+	if _, ok := s.vault.Get(in.Primary); !ok {
+		apiError(w, 400, fmt.Sprintf("primary vault key not found: %s", in.Primary))
+		return
+	}
+	if _, ok := s.vault.Get(in.Secondary); !ok {
+		apiError(w, 400, fmt.Sprintf("secondary vault key not found: %s", in.Secondary))
+		return
+	}
+	err := s.store.Update(func(st *State) error {
+		st.Identities = &IdentityRef{Primary: in.Primary, Secondary: in.Secondary}
+		logLocked(st, "INFO", "identities", fmt.Sprintf("identities set: primary=%s secondary=%s", in.Primary, in.Secondary))
+		return nil
+	})
+	if err != nil {
+		apiError(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "identities": in})
+}
+
+func (s *Server) getIdentities(w http.ResponseWriter, r *http.Request) {
+	s.store.View(func(st *State) {
+		if st.Identities == nil {
+			writeJSON(w, 200, map[string]any{"identities": nil})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"identities": st.Identities})
+	})
+}
+
+func (s *Server) bolaCheck(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Method    string            `json:"method"`
+		URL       string            `json:"url"`
+		Body      string            `json:"body"`
+		Headers   map[string]string `json:"headers"`
+		Primary   string            `json:"primary"`
+		Secondary string            `json:"secondary"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		apiError(w, 400, "invalid JSON")
+		return
+	}
+	method := strings.ToUpper(strings.TrimSpace(in.Method))
+	if method == "" { method = "GET" }
+	rawURL := strings.TrimSpace(in.URL)
+	if rawURL == "" {
+		apiError(w, 400, "url required")
+		return
+	}
+	primary, secondary := strings.TrimSpace(in.Primary), strings.TrimSpace(in.Secondary)
+	if primary == "" || secondary == "" {
+		s.store.View(func(st *State) {
+			if st.Identities != nil {
+				if primary == "" { primary = st.Identities.Primary }
+				if secondary == "" { secondary = st.Identities.Secondary }
+			}
+		})
+	}
+	if primary == "" || secondary == "" {
+		apiError(w, 400, "primary/secondary required (set via POST /api/identities or pass in request)")
+		return
+	}
+	// Scope guard
+	host := hostFromValue(rawURL)
+	inScope := true
+	s.store.View(func(st *State) {
+		if host != "" && len(st.Engagement.Scope) > 0 && !hostInScope(host, st.Engagement.Scope, st.Engagement.Exclusions) {
+			inScope = false
+		}
+	})
+	if !inScope {
+		apiError(w, 400, "target out of scope")
+		return
+	}
+	// Budget gate: cost 2 requests, decrement engagement remaining.
+	const bolaCost = 2
+	if err := s.store.Update(func(st *State) error {
+		remaining := st.Engagement.MaxRequests - st.Engagement.RequestsUsed
+		if st.Engagement.MaxRequests > 0 && remaining < bolaCost {
+			return fmt.Errorf("budget exceeded: need %d requests, %d remaining", bolaCost, remaining)
+		}
+		st.Engagement.RequestsUsed += bolaCost
+		return nil
+	}); err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+
+	res, err := s.checkBOLA(r.Context(), method, rawURL, in.Body, in.Headers, primary, secondary)
+	if err != nil {
+		apiError(w, 400, err.Error())
+		return
+	}
+	// Write step record with tool "bola-check".
+	s.appendStepRecord(StepRecord{
+		At: now(), Candidate: "bola-check", Tool: "bola-check",
+		Status: "done", Verdict: res.Status, Evidence: res.Evidence,
+		Reason: res.Reason, Requests: bolaCost,
+	})
+	writeJSON(w, 200, res)
+}
+
+func (s *Server) bolaHarvestIDs(w http.ResponseWriter, r *http.Request) {
+	taskID := strings.TrimSpace(r.URL.Query().Get("taskId"))
+	var entries []*TrafficEntry
+	s.store.View(func(st *State) {
+		for _, e := range st.Traffic {
+			if e == nil { continue }
+			if taskID != "" && e.TaskID != taskID { continue }
+			entries = append(entries, e)
+		}
+	})
+	ids := harvestObjectIDsFromTraffic(entries)
+	writeJSON(w, 200, map[string]any{"ids": ids, "count": len(ids)})
 }

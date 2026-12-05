@@ -13,6 +13,7 @@ the local AEGIS-7 console. No paid AI, no vendor code, no proprietary prompt cop
 
 | File | Source idea (public methodology only) | What it adds |
 |---|---|---|
+| `deep-reasoning.md` | Senior human operator methodology | evidence chaining, six-lens persistence, attack-path narrative, audit-ready handoffs |
 | `xbow.md` | XBOW | narrow agent swarm + coordinator |
 | `penligent.md` | Penligent | natural-language argv proposals + approval gate |
 | `redcell-github.md` | GitHub Red-Cell AI Pentester | discover → enumerate → validate → report workflow |

@@ -6,6 +6,37 @@ const time = v => v ? String(v).replace('T',' ').replace('Z','') : '—';
 const short = (v, n = 90) => { const s = String(v ?? ''); return s.length > n ? s.slice(0, n) + '…' : s; };
 const lines = v => String(v ?? '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 
+/* Motion (vanilla Motion / Framer team) — cosmetic only, never gates functionality. */
+const MOTION = window.Motion || null;
+const REDUCED = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+function motionIn(el, rise = 4) {
+  if (!el || !MOTION || REDUCED) return;
+  try {
+    MOTION.animate(el,
+      { opacity: [0, 1], transform: [`translateY(${rise}px)`, 'translateY(0px)'] },
+      { duration: 0.12, easing: 'ease-out' });
+  } catch (_) { /* animation is cosmetic; ignore */ }
+}
+
+/* theme + density */
+function preferredTheme() {
+  const saved = localStorage.getItem('aegis-theme');
+  if (saved === 'light' || saved === 'dark') return saved;
+  return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+}
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme);
+  localStorage.setItem('aegis-theme', theme);
+  const b = $('#themeBtn'); if (b) b.textContent = theme === 'dark' ? 'Light' : 'Dark';
+}
+function toggleTheme() { applyTheme((document.documentElement.getAttribute('data-theme') || 'light') === 'dark' ? 'light' : 'dark'); }
+function applyDensity(dense) {
+  document.body.classList.toggle('dense', !!dense);
+  localStorage.setItem('aegis-density', dense ? 'dense' : 'comfortable');
+  const b = $('#densityBtn'); if (b) b.textContent = dense ? 'Comfort' : 'Density';
+}
+function toggleDensity() { applyDensity(!document.body.classList.contains('dense')); }
+
 let S = { meta:{brand:{}}, targets:[], tasks:[], findings:[], assets:[], traffic:[], agents:[], logs:[], tools:[], approvals:[] };
 let H = { taskId:'', limit:'1', advice:null, triage:null, playbooks:null,
           form:{observation:'', evidence:'', url:'', host:'', createDraft:false} };
@@ -26,11 +57,16 @@ async function api(path, method = 'GET', body) {
 function toast(msg, bad = false) {
   const el = $('#toast');
   el.textContent = msg;
-  el.style.borderColor = bad ? 'var(--danger)' : 'var(--accent)';
-  el.style.color = bad ? 'var(--danger)' : 'var(--accent)';
+  el.style.borderColor = bad ? 'var(--fail)' : 'var(--rule)';
+  el.style.color = bad ? 'var(--fail)' : 'var(--ink)';
   el.classList.add('show');
+  motionIn(el, 4);
   clearTimeout(toast.t);
   toast.t = setTimeout(() => el.classList.remove('show'), 3200);
+}
+
+function skeleton(rows = 4) {
+  return `<div class="skeleton-block">${Array.from({length: rows}).map((_,i)=>`<div class="skel" style="width:${90-(i*12)}%"></div>`).join('')}</div>`;
 }
 
 function modal(title, bodyHTML, footHTML = '') {
@@ -68,6 +104,7 @@ function setView(v) {
   $('#viewTitle').textContent = VIEWS[v][0];
   $('#viewSub').textContent = VIEWS[v][1];
   render();
+  motionIn($('.view.active'), 10);
 }
 
 async function load() {
@@ -94,6 +131,8 @@ function brandSetup() {
 function render() {
   brandSetup();
   pending();
+  renderModeToggle();
+  renderStatusStrip();
   if (view === 'overview') renderOverview();
   if (view === 'tasks') renderTasks();
   if (view === 'approvals') renderApprovals();
@@ -109,10 +148,44 @@ function render() {
   if (view === 'logs') renderLogs();
 }
 
+function renderStatusStrip() {
+  const e = S.engagement || {};
+  const c = e.constraints || {};
+  const mode = e.mode || 'manual';
+  const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+  set('#stripMode', mode);
+  set('#stripBudget', (e.maxRequests || e.requestBudget) ? String(e.maxRequests || e.requestBudget) : '—');
+  set('#stripUsed', String(e.requestsUsed || 0));
+  set('#stripRps', String((c.maxRps || e.maxRps || '—')));
+  const flags = [];
+  if (c.noCrawl) flags.push('no-crawl');
+  if (c.noNuclei) flags.push('no-nuclei');
+  if (c.noDirBrute) flags.push('no-dir-brute');
+  if (c.allowStateChange) flags.push('state-change');
+  set('#stripConstraints', flags.length ? flags.join(' · ') : 'none');
+  const dot = $('#stripDot');
+  if (dot) dot.className = 'dot' + ((mode === 'autopilot') ? ' live' : '');
+}
+
 function pending() {
   $('#badgeTasks').textContent = (S.tasks || []).filter(t => ['planned','running','awaiting_approval','approved'].includes(t.status)).length;
   $('#badgeApprovals').textContent = (S.approvals || []).filter(a => a.status === 'pending').length;
   $('#badgeFindings').textContent = (S.findings || []).length;
+}
+
+function renderModeToggle() {
+  const mode = S.engagement?.mode || 'manual';
+  const manual = $('#modeManual'), auto = $('#modeAutopilot');
+  if (!manual || !auto) return;
+  manual.className = 'btn small ' + (mode === 'manual' ? 'primary' : 'ghost');
+  auto.className = 'btn small ' + (mode === 'autopilot' ? 'primary' : 'ghost');
+  manual.setAttribute('aria-pressed', String(mode === 'manual'));
+  auto.setAttribute('aria-pressed', String(mode === 'autopilot'));
+}
+
+async function setExecutionMode(mode) {
+  try { await api('/api/engagement/mode', 'POST', { mode }); toast('Execution mode: ' + mode); await load(); }
+  catch (e) { toast(e.message, true); }
 }
 
 function tag(text, cls = '') { return `<span class="tag ${cls}">${esc(text)}</span>`; }
@@ -142,6 +215,75 @@ function renderOverview() {
 
   $('#graphCount').textContent = `${(S.assets||[]).length} nodes`;
   renderGraph('graphPreview', true);
+  renderDataGraphics();
+}
+
+function renderDataGraphics() {
+  const e = S.engagement || {};
+  const max = Number(e.maxRequests || e.requestBudget || 0);
+  const used = Number(e.requestsUsed || 0);
+  const pct = max > 0 ? Math.min(1, used / max) : 0;
+  const gauge = $('#budgetGauge');
+  if (gauge) {
+    if (max <= 0) {
+      gauge.innerHTML = '<div class="muted">No budget configured.</div>';
+    } else {
+      const r = 42, c = 2 * Math.PI * r;
+      const off = c * (1 - pct);
+      const color = pct > 0.9 ? 'var(--fail)' : (pct > 0.7 ? 'var(--signal)' : 'var(--pass)');
+      gauge.innerHTML = `
+        <svg width="110" height="110" viewBox="0 0 110 110" aria-label="Budget gauge">
+          <circle cx="55" cy="55" r="${r}" fill="none" stroke="var(--rule)" stroke-width="8"/>
+          <circle cx="55" cy="55" r="${r}" fill="none" stroke="${color}" stroke-width="8"
+            stroke-dasharray="${c.toFixed(1)} ${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"
+            transform="rotate(-90 55 55)" stroke-linecap="butt"/>
+          <text x="55" y="59" text-anchor="middle" font-size="14" font-family="var(--mono)" fill="var(--ink)">${Math.round(pct*100)}%</text>
+        </svg>
+        <div class="gauge-meta"><div class="big">${used} / ${max}</div><div class="sub">requests used · ${Math.max(0,max-used)} remaining</div></div>`;
+    }
+  }
+
+  const spark = $('#reqSpark');
+  if (spark) {
+    const tasks = (S.tasks || []).slice(-12);
+    const vals = tasks.map(t => {
+      const reqs = Number(t.requestsUsed || t.requestCount || (t.toolCalls||[]).length || 0);
+      const finds = (S.findings||[]).filter(f => f.taskId === t.id).length || 0;
+      return finds > 0 ? (reqs / finds) : reqs;
+    });
+    if (!vals.length) { spark.innerHTML = '<div class="muted">No task data.</div>'; }
+    else {
+      const w=320,h=120,pad=18,maxV=Math.max(1,...vals);
+      const pts = vals.map((v,i)=>{ const x=pad + (i*( (w-pad*2)/Math.max(1,vals.length-1) )); const y=h-pad - ((v/maxV)*(h-pad*2)); return `${x.toFixed(1)},${y.toFixed(1)}`; }).join(' ');
+      const dots = vals.map((v,i)=>{ const x=pad + (i*((w-pad*2)/Math.max(1,vals.length-1))); const y=h-pad - ((v/maxV)*(h-pad*2)); return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.5" fill="var(--signal)"/>`; }).join('');
+      spark.innerHTML = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Requests per finding sparkline">
+        <line x1="${pad}" y1="${h-pad}" x2="${w-pad}" y2="${h-pad}" stroke="var(--rule)" stroke-width="1"/>
+        <polyline points="${pts}" fill="none" stroke="var(--signal)" stroke-width="1.5"/>${dots}
+      </svg><div class="muted" style="margin-top:6px">last ${vals.length} tasks · max ${maxV}</div>`;
+    }
+  }
+
+  const funnel = $('#findingsFunnel');
+  if (funnel) {
+    const counts = {critical:0,high:0,medium:0,low:0,info:0};
+    (S.findings||[]).forEach(f => { const m=(f.materiality||f.severity||'info').toLowerCase(); if (counts[m]===undefined) counts.info++; else counts[m]++; });
+    const total = Object.values(counts).reduce((a,b)=>a+b,0);
+    const rows = [
+      ['critical','var(--fail)'],['high','var(--fail)'],['medium','var(--signal)'],['low','var(--muted)'],['info','var(--muted)']
+    ];
+    const w=320,h=120,pad=10,labelW=58,barW=w-pad*2-labelW-30;
+    const maxC=Math.max(1,...Object.values(counts));
+    const bars = rows.map(([k,color],i)=>{
+      const y=pad + i*20;
+      const v=counts[k];
+      const bw = (v/maxC)*barW;
+      return `<text x="${pad}" y="${y+10}" font-size="10" font-family="var(--mono)" fill="var(--muted)">${k}</text>
+        <rect x="${pad+labelW}" y="${y+1}" width="${barW}" height="12" fill="transparent" stroke="var(--rule)" stroke-width="1"/>
+        <rect x="${pad+labelW}" y="${y+1}" width="${Math.max(0,bw)}" height="12" fill="${color}" opacity="0.25" stroke="${color}" stroke-width="1"/>
+        <text x="${pad+labelW+barW+6}" y="${y+10}" font-size="10" font-family="var(--mono)" fill="var(--ink)">${v}</text>`;
+    }).join('');
+    funnel.innerHTML = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Findings funnel by materiality">${bars}</svg><div class="muted" style="margin-top:6px">${total} total findings</div>`;
+  }
 }
 
 /* ---------------- GRAPH ---------------- */
@@ -254,7 +396,7 @@ function renderTaskDetail(t) {
   if (taskTab === 'notes') {
     body.innerHTML = notes.slice().reverse().map(n => `<div class="note"><div class="nhead"><span>${esc(n.kind)} · ${esc(n.author)}</span><span>${time(n.at)}</span></div><div class="nbody">${esc(n.body)}</div></div>`).join('') || '<div class="empty">No notes recorded.</div>';
   } else if (taskTab === 'calls') {
-    body.innerHTML = calls.slice().reverse().map(c => `<div class="note" style="border-color:${c.risk==='high'?'var(--danger)':c.risk==='medium'?'var(--warn)':'var(--accent)'}">
+    body.innerHTML = calls.slice().reverse().map(c => `<div class="note" style="border-color:${c.risk==='high'?'var(--crimson-live)':c.risk==='medium'?'var(--warn)':'var(--chrome)'}">
       <div class="nhead"><span>${esc(c.tool)} · ${tag(c.status, c.status==='done'?'ok':c.status==='proposed'?'warn':'')} ${tag(c.risk,c.risk)}</span><span>${time(c.at)} ${c.durationMs?`· ${c.durationMs}ms`:''}</span></div>
       <pre class="code">$ ${esc(c.command)}</pre>
       ${c.rationale?`<div class="nbody" style="margin-top:7px">why: ${esc(c.rationale)}</div>`:''}
@@ -263,7 +405,7 @@ function renderTaskDetail(t) {
     </div>`).join('') || '<div class="empty">No tool calls. Propose one — it will wait for approval.</div>';
     $$('[data-decide]', body).forEach(b => b.onclick = () => decide(b.dataset.decide, b.dataset.choice));
   } else if (taskTab === 'approvals') {
-    body.innerHTML = approvals.slice().reverse().map(a => `<div class="note" style="border-color:${a.status==='approved'?'var(--accent)':a.status==='rejected'?'var(--danger)':'var(--warn)'}">
+    body.innerHTML = approvals.slice().reverse().map(a => `<div class="note" style="border-color:${a.status==='approved'?'var(--ok)':a.status==='rejected'?'var(--crimson-live)':'var(--warn)'}">
       <div class="nhead"><span>${esc(a.title)} · ${esc(a.status)}</span><span>${time(a.requestedAt)}</span></div>
       <pre class="code">${esc(a.action)}</pre>
       <div class="nbody">${esc(a.rationale||'')}</div>
@@ -330,14 +472,25 @@ function decide(id, choice) {
     `<button class="btn" id="dCancel">Cancel</button><button class="btn ${choice==='approve'?'ok':'danger'}" id="dGo">Confirm ${choice}</button>`);
   $('#dCancel').onclick = closeModal;
   $('#dGo').onclick = async () => {
+    const by = $('#dBy').value, note = $('#dNote').value;
+    // optimistic update with rollback
+    const prev = JSON.parse(JSON.stringify(S.tasks || []));
+    (S.tasks||[]).forEach(t => (t.approvals||[]).forEach(a => {
+      if (a.id === id) { a.status = choice === 'approve' ? 'approved' : 'rejected'; a.decidedBy = by; a.note = note; }
+    }));
+    S.approvals = (S.tasks || []).flatMap(t => (t.approvals || []).map(a => ({...a, taskTitle: t.title})));
+    render();
+    closeModal();
     try {
-      await api('/api/approvals/'+id+'/decide','POST',{decision:choice,decidedBy:$('#dBy').value,note:$('#dNote').value});
-      closeModal(); toast('Decision recorded: '+choice); load();
-      if (choice==='approve') {
-        const a = (S.approvals||[]).find(x=>x.id===id);
-        if (a && $('#taskTabBody')) { /* keep queue view fresh */ }
-      }
-    } catch(e){ toast(e.message,true); }
+      await api('/api/approvals/'+id+'/decide','POST',{decision:choice,decidedBy:by,note});
+      toast('Decision recorded: '+choice);
+      load();
+    } catch(e) {
+      S.tasks = prev;
+      S.approvals = (S.tasks || []).flatMap(t => (t.approvals || []).map(a => ({...a, taskTitle: t.title})));
+      render();
+      toast('Decision failed (rolled back): '+e.message, true);
+    }
   };
 }
 
@@ -374,7 +527,7 @@ function renderTargets() {
 function showTargetResult(label, data) {
   const t = data.target || data;
   const plans = (t.playbook || []).map(p => `${p.tool} (${Object.keys(p.params || {}).join(', ') || 'no params'})`).join(' · ') || 'none';
-  const errors = (data.errors || []).length ? `<br><span style="color:var(--danger)">${esc(data.errors.join('; '))}</span>` : '';
+  const errors = (data.errors || []).length ? `<br><span style="color:var(--crimson-live)">${esc(data.errors.join('; '))}</span>` : '';
   $('#targetResult').innerHTML = `<strong>${esc(label)}</strong> · ${esc(t.kind || 'unknown')} · scope: ${esc((t.scope || []).join(', '))}<br>
     <span class="muted">value: ${esc(t.value || '')}</span><br>
     <span class="muted">plan: ${esc(plans)}</span>${errors}`;
@@ -417,7 +570,6 @@ function renderEngagement() {
     <div class="r1"><span class="title">${esc(k)}</span>${tag('required', 'warn')}</div>
     <pre class="code" style="margin-top:6px">${esc(v)}</pre></div>`).join('') || '<div class="empty">No headers configured.</div>';
 }
-const lines = v => String(v || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
 
 /* ---------------- TRAFFIC ---------------- */
 async function loadTraffic(q = '') {
@@ -585,6 +737,7 @@ function renderFindings() {
       <button class="btn small" id="fEdit">Edit</button>
       <button class="btn small primary" id="fReport">Generate report</button>
       <button class="btn small" id="fLink">Link traffic evidence</button>
+      <button class="btn small" id="fReplay">Copy replay</button>
     </div></div>
     <div class="detail-body">
       ${field('Asset',f.asset)}${field('CVSS',f.cvss)}${field('Summary',f.summary)}
@@ -597,6 +750,13 @@ function renderFindings() {
   $('#fEdit').onclick = () => findingModal(f);
   $('#fReport').onclick = () => reportModal(f.id);
   $('#fLink').onclick = () => linkTrafficModal(f);
+  const replayBtn = $('#fReplay');
+  if (replayBtn) replayBtn.onclick = async () => {
+    const replay = f.poc && String(f.poc).trim() ? String(f.poc) :
+      (f.asset ? `curl -i '${String(f.asset).replace(/'/g, "'\''")}'` : `# no replay data\n# title: ${f.title||''}`);
+    try { await navigator.clipboard.writeText(replay); toast('Replay copied'); }
+    catch(e) { toast('Copy failed: '+e.message, true); }
+  };
 }
 
 function findingModal(f) {
@@ -723,6 +883,8 @@ async function renderLogs() {
 $('#logLevel').onchange = renderLogs;
 
 /* ---------------- GLOBAL ACTIONS ---------------- */
+$('#modeManual').onclick = () => setExecutionMode('manual');
+$('#modeAutopilot').onclick = () => setExecutionMode('autopilot');
 $('#newTaskBtn').onclick = () => {
   modal('New authorized task', `<div class="form-grid">
     <label>Title<input id="tTitle" placeholder="e.g. lab web API — access control"></label>
@@ -782,6 +944,62 @@ $('#trafficSearch').onkeydown = e => { if (e.key==='Enter') loadTraffic(e.target
 
 $$('.nav-item').forEach(b => b.onclick = () => setView(b.dataset.view));
 $$('[data-goto]').forEach(b => b.onclick = () => setView(b.dataset.goto));
+
+/* command palette */
+const PALETTE_ACTIONS = () => [
+  ...Object.entries(VIEWS).map(([id, v]) => ({label: `Go to ${v[0]}`, hint: v[1], run: () => setView(id)})),
+  {label:'Toggle theme', hint:'light / dark', run: () => toggleTheme()},
+  {label:'Toggle density', hint:'comfortable / dense', run: () => toggleDensity()},
+  {label:'New task', hint:'create authorized task', run: () => $('#newTaskBtn').click()},
+  {label:'Sync assets', hint:'import JSON', run: () => $('#syncBtn').click()},
+  {label:'Manual mode', hint:'HITL per action', run: () => setExecutionMode('manual')},
+  {label:'Autopilot mode', hint:'autonomous with hard stops', run: () => setExecutionMode('autopilot')},
+];
+let paletteIdx = 0;
+function openPalette() {
+  const root = $('#paletteRoot'); if (!root) return;
+  root.classList.add('show'); root.setAttribute('aria-hidden','false');
+  const inp = $('#paletteInput'); inp.value=''; renderPalette(''); inp.focus();
+}
+function closePalette() {
+  const root = $('#paletteRoot'); if (!root) return;
+  root.classList.remove('show'); root.setAttribute('aria-hidden','true');
+}
+function renderPalette(q) {
+  const list = $('#paletteList'); if (!list) return;
+  const ql = q.toLowerCase().trim();
+  const items = PALETTE_ACTIONS().filter(a => !ql || a.label.toLowerCase().includes(ql) || (a.hint||'').toLowerCase().includes(ql)).slice(0, 12);
+  paletteIdx = Math.min(paletteIdx, Math.max(0, items.length-1));
+  list.innerHTML = items.map((a,i)=>`<div class="palette-item ${i===paletteIdx?'active':''}" data-pi="${i}">
+    <span>${esc(a.label)}</span><span class="k">${esc(a.hint||'')}</span></div>`).join('') || '<div class="palette-item"><span class="muted">No matches</span></div>';
+  $$('.palette-item[data-pi]', list).forEach(el => {
+    el.onclick = () => { const a = items[Number(el.dataset.pi)]; if (a) { closePalette(); a.run(); } };
+  });
+  list._items = items;
+}
+document.addEventListener('keydown', (e) => {
+  const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+  const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || document.activeElement?.isContentEditable;
+  if (e.key === '/' && !typing) { e.preventDefault(); openPalette(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
+  if (e.key === 'Escape') closePalette();
+  const root = $('#paletteRoot');
+  if (root && root.classList.contains('show')) {
+    const list = $('#paletteList'); const items = list?._items || [];
+    if (e.key === 'ArrowDown') { e.preventDefault(); paletteIdx = Math.min(paletteIdx+1, Math.max(0,items.length-1)); renderPalette($('#paletteInput').value); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); paletteIdx = Math.max(paletteIdx-1, 0); renderPalette($('#paletteInput').value); }
+    if (e.key === 'Enter') { e.preventDefault(); const a = items[paletteIdx]; if (a) { closePalette(); a.run(); } }
+  }
+});
+$('#paletteBtn').onclick = openPalette;
+$('#paletteRoot').onclick = (e) => { if (e.target === $('#paletteRoot')) closePalette(); };
+$('#paletteInput').addEventListener('input', (e) => { paletteIdx = 0; renderPalette(e.target.value); });
+
+/* theme + density boot */
+applyTheme(preferredTheme());
+applyDensity(localStorage.getItem('aegis-density') === 'dense');
+$('#themeBtn').onclick = toggleTheme;
+$('#densityBtn').onclick = toggleDensity;
 
 load();
 setInterval(() => { if (!$('#modalRoot').innerHTML) load(); }, 4000);

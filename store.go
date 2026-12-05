@@ -28,12 +28,38 @@ type Meta struct {
 	Schema    int    `json:"schema"`
 }
 
+const (
+	EngagementModeManual    = "manual"
+	EngagementModeAutopilot = "autopilot"
+)
+
+func validEngagementMode(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case EngagementModeManual, EngagementModeAutopilot:
+		return true
+	default:
+		return false
+	}
+}
+
+type Constraints struct {
+	MaxRPS          int  `json:"maxRps"`
+	NoCrawl         bool `json:"noCrawl"`
+	NoNuclei        bool `json:"noNuclei"`
+	NoDirBrute      bool `json:"noDirBrute"`
+	RequestBudget   int  `json:"requestBudget"`
+	AllowStateChange bool `json:"allowStateChange"`
+}
+
 // Engagement holds the rules of engagement for the active program. The
 // console refuses to build identified HTTP commands until Username is set.
 type Engagement struct {
 	Program        string            `json:"program"`
 	Username       string            `json:"username"`
+	Mode           string            `json:"mode,omitempty"`
 	MaxRPS         int               `json:"maxRps"`
+	MaxRequests    int               `json:"maxRequests,omitempty"`
+	RequestsUsed   int               `json:"requestsUsed,omitempty"`
 	Headers        map[string]string `json:"headers,omitempty"`
 	Scope          []string          `json:"scope,omitempty"`
 	Exclusions     []string          `json:"exclusions,omitempty"`
@@ -41,6 +67,7 @@ type Engagement struct {
 	HardMode       bool              `json:"hardMode,omitempty"`
 	MinRationale   int               `json:"minRationale,omitempty"`
 	DedupeTTLHours int               `json:"dedupeTtlHours,omitempty"`
+	Constraints    Constraints       `json:"constraints,omitempty"`
 }
 
 type Session struct {
@@ -203,6 +230,7 @@ type ToolDef struct {
 	ArgsTemplate  []string `json:"argsTemplate"`
 	Enabled       bool     `json:"enabled"`
 	Detected      bool     `json:"detected"`
+	Pack          string   `json:"pack,omitempty"`
 	Path          string   `json:"path,omitempty"`
 }
 
@@ -240,6 +268,7 @@ type State struct {
 	Logs         []*LogEntry     `json:"logs"`
 	Tools        []*ToolDef      `json:"tools"`
 	Fingerprints []*Fingerprint  `json:"fingerprints"`
+	Identities   *IdentityRef    `json:"identities,omitempty"`
 }
 
 // Store is the single source of truth. All handlers go through it.
@@ -359,6 +388,9 @@ func mergeBundledTools(existing, bundled []*ToolDef) []*ToolDef {
 }
 
 func (s *Store) ensureDefaults(tools []*ToolDef) {
+	if s.data.Engagement.Mode == "" {
+		s.data.Engagement.Mode = EngagementModeManual
+	}
 	if s.data.Engagement.MaxRPS <= 0 {
 		s.data.Engagement.MaxRPS = 10
 	}

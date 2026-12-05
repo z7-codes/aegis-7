@@ -79,7 +79,7 @@ func staticHandler() http.Handler {
 
 func isM1Command(s string) bool {
 	switch s {
-	case "run", "resume", "stop", "status", "bench", "collab", "convergence", "combo":
+	case "run", "resume", "stop", "status", "bench", "collab", "convergence", "combo", "autopilot":
 		return true
 	default:
 		return false
@@ -148,6 +148,8 @@ func runCLI(args []string) int {
 		return runConvergenceCLI(args[1:])
 	case "combo":
 		return runComboCLI(args[1:])
+	case "autopilot":
+		return runAutopilotCLI(args[1:])
 	case "run":
 		id := fs.String("id", "", "run id (default: generated)")
 		scopePath := fs.String("scope", "", "scope file (required)")
@@ -244,7 +246,20 @@ func main() {
 
 	addr := flag.String("addr", "127.0.0.1:8787", "listen address")
 	dataPath := flag.String("data", "data/state.json", "state file path")
+	modeFlag := flag.String("mode", "", "execution mode: manual or autopilot")
+	noCrawl := flag.Bool("no-crawl", false, "constraint: disable crawl/discovery (katana/ffuf)")
+	noNuclei := flag.Bool("no-nuclei", false, "constraint: disable nuclei candidates")
+	noDirBrute := flag.Bool("no-dir-brute", false, "constraint: disable dir brute / ffuf discovery")
+	rps := flag.Int("rps", 0, "constraint: max requests per second on the wire (overrides engagement)")
 	flag.Parse()
+	if *modeFlag != "" && !validEngagementMode(*modeFlag) {
+		fmt.Fprintln(os.Stderr, "aegis-7: --mode must be manual or autopilot")
+		os.Exit(2)
+	}
+	if *rps < 0 {
+		fmt.Fprintln(os.Stderr, "aegis-7: --rps must be >= 0")
+		os.Exit(2)
+	}
 
 	brand := loadBrand()
 	if version == "dev" {
@@ -264,6 +279,22 @@ func main() {
 	vaultForRedaction = vault
 	_ = store.Update(func(st *State) error {
 		scrubState(st)
+		if *modeFlag != "" {
+			st.Engagement.Mode = strings.ToLower(strings.TrimSpace(*modeFlag))
+		}
+		if *noCrawl {
+			st.Engagement.Constraints.NoCrawl = true
+		}
+		if *noNuclei {
+			st.Engagement.Constraints.NoNuclei = true
+		}
+		if *noDirBrute {
+			st.Engagement.Constraints.NoDirBrute = true
+		}
+		if *rps > 0 {
+			st.Engagement.Constraints.MaxRPS = *rps
+			st.Engagement.MaxRPS = *rps
+		}
 		return nil
 	})
 	found := detectTools(store.data.Tools)

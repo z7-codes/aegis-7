@@ -10,7 +10,12 @@
 <div id="app">
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-mark">A7</div>
+      <div class="brand-mark" aria-label="AEGIS-7 mark">
+        <svg viewBox="0 0 64 72" fill="none" role="img" aria-label="AEGIS-7">
+          <path d="M32 3 59 11v24c0 15-12 27-27 34C17 62 5 50 5 35V11L32 3Z" stroke="#A96300" stroke-width="4" stroke-linejoin="miter"/>
+          <path d="M22 22h22l-13 27" stroke="#A96300" stroke-width="4" stroke-linejoin="miter" stroke-linecap="square"/>
+        </svg>
+      </div>
       <div>
         <div class="brand-name" id="brandName">AEGIS-7</div>
         <div class="brand-tag" id="brandTag">Operator Console</div>
@@ -19,23 +24,23 @@
 
     <div class="nav-label">OPERATIONS</div>
     <nav id="nav">
-      <button class="nav-item active" data-view="overview"><span class="ico">◈</span>Overview</button>
-      <button class="nav-item" data-view="tasks"><span class="ico">▤</span>Tasks<span class="badge" id="badgeTasks">0</span></button>
-      <button class="nav-item" data-view="approvals"><span class="ico">⛨</span>Approvals<span class="badge warn" id="badgeApprovals">0</span></button>
-      <button class="nav-item" data-view="targets"><span class="ico">◎</span>Targets</button>
-      <button class="nav-item" data-view="engagement"><span class="ico">◎</span>Engagement</button>
-      <button class="nav-item" data-view="graph"><span class="ico">⌘</span>Asset Graph</button>
-      <button class="nav-item" data-view="traffic"><span class="ico">⇄</span>Traffic</button>
-      <button class="nav-item" data-view="hunt"><span class="ico">⚡</span>Hunt</button>
-      <button class="nav-item" data-view="findings"><span class="ico">◆</span>Findings<span class="badge" id="badgeFindings">0</span></button>
+      <button class="nav-item active" data-view="overview"><span class="ico"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="1.5"/></svg></span><span class="nav-text">Overview</span></button>
+      <button class="nav-item" data-view="tasks"><span class="ico"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="1"/><path d="M5 5h6M5 8h6M5 11h3"/></svg></span><span class="nav-text">Tasks</span><span class="badge" id="badgeTasks">0</span></button>
+      <button class="nav-item" data-view="approvals"><span class="ico"><svg viewBox="0 0 16 16"><path d="M8 2 13 4v3c0 3-2.2 5.5-5 7-2.8-1.5-5-4-5-7V4l5-2Z"/><path d="m6 8 1.5 1.5L10 6.5"/></svg></span><span class="nav-text">Approvals</span><span class="badge warn" id="badgeApprovals">0</span></button>
+      <button class="nav-item" data-view="targets"><span class="ico"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M8 2.5v11M2.5 8h11"/></svg></span><span class="nav-text">Targets</span></button>
+      <button class="nav-item" data-view="engagement"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/><path d="M6 6h4v4H6z"/></svg></span><span class="nav-text">Engagement</span></button>
+      <button class="nav-item" data-view="graph"><span class="ico"><svg viewBox="0 0 16 16"><circle cx="4" cy="4" r="1.5"/><circle cx="12" cy="4" r="1.5"/><circle cx="8" cy="12" r="1.5"/><path d="M5.2 5l1.8 5M10.8 5 9 10M5.5 4h5"/></svg></span><span class="nav-text">Asset Graph</span></button>
+      <button class="nav-item" data-view="traffic"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 5h8l-2-2m2 2-2 2M13 11H5l2-2m-2 2 2 2"/></svg></span><span class="nav-text">Traffic</span></button>
+      <button class="nav-item" data-view="hunt"><span class="ico"><svg viewBox="0 0 16 16"><path d="M9 2 4 9h4l-1 5 5-7H8z"/></svg></span><span class="nav-text">Hunt</span></button>
+      <button class="nav-item" data-view="findings"><span class="ico"><svg viewBox="0 0 16 16"><path d="M8 2 14 8l-6 6L2 8z"/></svg></span><span class="nav-text">Findings</span><span class="badge" id="badgeFindings">0</span></button>
     </nav>
 
     <div class="nav-label">SYSTEM</div>
     <nav>
-      <button class="nav-item" data-view="agents"><span class="ico">☷</span>Agents</button>
-      <button class="nav-item" data-view="llm"><span class="ico">✦</span>LLM Config</button>
-      <button class="nav-item" data-view="tools"><span class="ico">⚙</span>Tools Registry</button>
-      <button class="nav-item" data-view="logs"><span class="ico">≡</span>Backend Logs</button>
+      <button class="nav-item" data-view="agents"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 4h10M3 8h10M3 12h10"/><circle cx="5" cy="4" r="1" fill="currentColor" stroke="none"/><circle cx="11" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="7" cy="12" r="1" fill="currentColor" stroke="none"/></svg></span><span class="nav-text">Agents</span></button>
+      <button class="nav-item" data-view="llm"><span class="ico"><svg viewBox="0 0 16 16"><path d="M8 2v2M8 12v2M2 8h2M12 8h2M4.2 4.2l1.4 1.4M10.4 10.4l1.4 1.4M11.8 4.2l-1.4 1.4M5.6 10.4l-1.4 1.4"/><circle cx="8" cy="8" r="2.5"/></svg></span><span class="nav-text">LLM Config</span></button>
+      <button class="nav-item" data-view="tools"><span class="ico"><svg viewBox="0 0 16 16"><path d="M10 2.5a3 3 0 0 0-4.2 3.8L2.5 9.6a1.3 1.3 0 0 0 1.9 1.9l3.3-3.3A3 3 0 0 0 10 2.5Z"/></svg></span><span class="nav-text">Tools Registry</span></button>
+      <button class="nav-item" data-view="logs"><span class="ico"><svg viewBox="0 0 16 16"><path d="M3 3h10v10H3z"/><path d="M5 6h6M5 9h4"/></svg></span><span class="nav-text">Backend Logs</span></button>
     </nav>
 
     <div class="sidebar-foot">
@@ -52,15 +57,34 @@
       </div>
       <div class="top-actions">
         <span class="pill ok" id="health">● ONLINE</span>
+        <span class="mode-switch" id="modeSwitch" role="group" aria-label="Execution mode">
+          <button class="btn small" id="modeManual" title="Human approval per action">Manual</button>
+          <button class="btn small" id="modeAutopilot" title="Autonomous loop with hard stops">Autopilot</button>
+        </span>
+        <button class="btn ghost small" id="densityBtn" title="Toggle density">Density</button>
+        <button class="btn ghost small" id="themeBtn" title="Toggle theme">Theme</button>
+        <button class="btn ghost small" id="paletteBtn" title="Command palette (/)" aria-label="Open command palette">/</button>
         <button class="btn ghost" id="syncBtn">Sync assets</button>
         <button class="btn primary" id="newTaskBtn">+ New task</button>
       </div>
     </header>
+    <div class="status-strip" id="statusStrip">
+      <span class="kv"><span class="dot" id="stripDot"></span><b id="stripMode">manual</b></span>
+      <span class="kv">Budget <b id="stripBudget">—</b></span>
+      <span class="kv">Used <b id="stripUsed">0</b></span>
+      <span class="kv">RPS <b id="stripRps">—</b></span>
+      <span class="kv">Constraints <b id="stripConstraints">—</b></span>
+    </div>
 
     <div class="content" id="content">
       <!-- OVERVIEW -->
       <section class="view active" data-view="overview">
         <div class="stats" id="stats"></div>
+        <div class="data-graphics" id="dataGraphics">
+          <div class="panel"><div class="panel-head"><h3>Budget</h3><span class="muted">requests</span></div><div class="gauge-wrap" id="budgetGauge"><div class="muted">No budget data.</div></div></div>
+          <div class="panel"><div class="panel-head"><h3>Requests / finding</h3><span class="muted">per task</span></div><div class="spark-wrap" id="reqSpark"><div class="muted">No data.</div></div></div>
+          <div class="panel"><div class="panel-head"><h3>Findings funnel</h3><span class="muted">by materiality</span></div><div class="funnel-wrap" id="findingsFunnel"><div class="muted">No findings.</div></div></div>
+        </div>
         <div class="grid-2">
           <div class="panel">
             <div class="panel-head"><h3>Recent activity</h3><span class="muted">backend log tail</span></div>
@@ -271,7 +295,18 @@
   </main>
 </div>
 <div id="modalRoot"></div>
+<div id="paletteRoot" class="palette-back" aria-hidden="true">
+  <div class="palette" role="dialog" aria-label="Command palette">
+    <div class="palette-input">
+      <span class="ico"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4"/><path d="m10 10 3 3"/></svg></span>
+      <input id="paletteInput" placeholder="Jump to view or action…" autocomplete="off">
+      <span class="muted">esc</span>
+    </div>
+    <div class="palette-list" id="paletteList"></div>
+  </div>
+</div>
 <div id="toast" class="toast"></div>
+<script src="/vendor/motion.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

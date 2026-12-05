@@ -1,0 +1,82 @@
+[
+  {
+    "id": "passive-dns",
+    "name": "Passive DNS and records",
+    "version": 1,
+    "description": "Read-only DNS and WHOIS adapters for in-scope domains.",
+    "tools": [
+      {"name":"dns-a","binary":"dig","category":"recon","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["+short","A","{domain}"],"description":"Read-only DNS A lookup for one in-scope domain","enabled":true},
+      {"name":"dns-aaaa","binary":"dig","category":"recon","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["+short","AAAA","{domain}"],"description":"Read-only DNS AAAA lookup for one in-scope domain","enabled":true},
+      {"name":"dns-mx","binary":"dig","category":"recon","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["+short","MX","{domain}"],"description":"Read-only DNS MX lookup for one in-scope domain","enabled":true},
+      {"name":"dns-soa","binary":"dig","category":"recon","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["+short","SOA","{domain}"],"description":"Read-only DNS SOA lookup for one in-scope domain","enabled":true},
+      {"name":"dns-caa","binary":"dig","category":"recon","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["+short","CAA","{domain}"],"description":"Read-only DNS CAA lookup for one in-scope domain","enabled":true},
+      {"name":"dns-spf","binary":"dig","category":"recon","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["+short","TXT","{domain}"],"description":"Read-only SPF TXT record lookup for one in-scope domain","enabled":true},
+      {"name":"dns-dmarc","binary":"dig","category":"recon","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["+short","TXT","_dmarc.{domain}"],"description":"Read-only DMARC TXT record lookup for one in-scope domain","enabled":true},
+      {"name":"dns-tlsa","binary":"dig","category":"recon","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["+short","TLSA","_443._tcp.{domain}"],"description":"Read-only TLSA lookup for one in-scope domain","enabled":true},
+      {"name":"whois-domain","binary":"whois","category":"recon","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["{domain}"],"description":"Read-only WHOIS lookup for one in-scope domain","enabled":true}
+    ]
+  },
+  {
+    "id": "web-readonly",
+    "name": "Read-only web and API adapters",
+    "version": 1,
+    "description": "Low-rate GET, HEAD and OPTIONS adapters with identification headers and scope re-checks.",
+    "tools": [
+      {"name":"http-get-identified-xml","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","--max-time","20","-A","Intigriti-{username}","-H","X-Intigriti-Username: {username}","-H","Accept: application/xml","{url}"],"description":"Read-only XML GET with required VDP identification headers","enabled":true},
+      {"name":"http-get-identified-text","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","--max-time","20","-A","Intigriti-{username}","-H","X-Intigriti-Username: {username}","-H","Accept: text/plain","{url}"],"description":"Read-only plain-text GET with required VDP identification headers","enabled":true},
+      {"name":"http-get-identified-js","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","--max-time","20","-A","Intigriti-{username}","-H","X-Intigriti-Username: {username}","-H","Accept: application/javascript","{url}"],"description":"Read-only JavaScript GET with required VDP identification headers","enabled":true},
+      {"name":"http-head-identified-bearer","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-I","--max-time","20","-H","Authorization: Bearer {auth:bearer_token}","{url}"],"description":"Read-only HEAD using the vault bearer token; value never stored","enabled":true},
+      {"name":"http-get-identified-json-bearer","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","--max-time","20","-H","Authorization: Bearer {auth:bearer_token}","-H","Accept: application/json","{url}"],"description":"Read-only JSON GET using the vault bearer token; value never stored","enabled":true},
+      {"name":"http-head-identified-session","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-I","--max-time","20","-H","Cookie: {auth:bpost_session}","{url}"],"description":"Read-only HEAD using the vault session cookie; value never stored","enabled":true},
+      {"name":"http-options-identified-simple","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","-X","OPTIONS","--max-time","20","-A","Intigriti-{username}","-H","X-Intigriti-Username: {username}","{url}"],"description":"Read-only OPTIONS request with VDP identification headers","enabled":true},
+      {"name":"security-txt","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","--max-time","20","-A","Intigriti-{username}","-H","X-Intigriti-Username: {username}","https://{domain}/.well-known/security.txt"],"description":"Fetch the security.txt policy for one in-scope domain","enabled":true},
+      {"name":"robots-txt","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","--max-time","20","-A","Intigriti-{username}","-H","X-Intigriti-Username: {username}","{url}/robots.txt"],"description":"Fetch robots.txt for one in-scope URL","enabled":true},
+      {"name":"sitemap-xml","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","--max-time","20","-A","Intigriti-{username}","-H","X-Intigriti-Username: {username}","{url}/sitemap.xml"],"description":"Fetch sitemap.xml for one in-scope URL","enabled":true},
+      {"name":"humans-txt","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","--max-time","20","-A","Intigriti-{username}","-H","X-Intigriti-Username: {username}","https://{domain}/humans.txt"],"description":"Fetch humans.txt for one in-scope domain","enabled":true},
+      {"name":"http-get-identified-if-none-match","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","--max-time","20","-A","Intigriti-{username}","-H","X-Intigriti-Username: {username}","-H","{header}","{url}"],"description":"Read-only conditional GET with one validated header","enabled":true},
+      {"name":"http-get-identified-range","binary":"curl","category":"web","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["-sS","-i","--max-time","20","-A","Intigriti-{username}","-H","X-Intigriti-Username: {username}","-H","{header}","{url}"],"description":"Read-only ranged GET with one validated header","enabled":true}
+    ]
+  },
+  {
+    "id": "source-readonly",
+    "name": "Read-only source analyzers",
+    "version": 1,
+    "description": "Local static analyzers that never modify the inspected source tree.",
+    "tools": [
+      {"name":"gitleaks-filesystem","binary":"gitleaks","category":"source","risk":"low","needsApproval":false,"timeoutSec":180,"argsTemplate":["detect","--source","{path}","--no-git","--redact"],"description":"Verified secret scan of an authorized local source tree","enabled":true},
+      {"name":"bandit","binary":"bandit","category":"source","risk":"low","needsApproval":false,"timeoutSec":180,"argsTemplate":["-r","{path}"],"description":"Python security lint of an authorized local source tree","enabled":true},
+      {"name":"semgrep-owasp","binary":"semgrep","category":"source","risk":"low","needsApproval":false,"timeoutSec":180,"argsTemplate":["scan","--config","p/owasp-top-ten","{path}"],"description":"OWASP Top Ten static analysis of an authorized local source tree","enabled":true},
+      {"name":"checkov","binary":"checkov","category":"source","risk":"low","needsApproval":false,"timeoutSec":180,"argsTemplate":["-d","{path}"],"description":"Infrastructure-as-code posture scan of an authorized local tree","enabled":true},
+      {"name":"hadolint","binary":"hadolint","category":"source","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["{path}"],"description":"Dockerfile lint of an authorized local file","enabled":true},
+      {"name":"shellcheck","binary":"shellcheck","category":"source","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["{path}"],"description":"Shell script lint of an authorized local file","enabled":true},
+      {"name":"yamllint","binary":"yamllint","category":"source","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["{path}"],"description":"YAML lint of an authorized local file","enabled":true},
+      {"name":"mobsfscan","binary":"mobsfscan","category":"source","risk":"low","needsApproval":false,"timeoutSec":180,"argsTemplate":["{path}"],"description":"Mobile source security scan of an authorized local tree","enabled":true}
+    ]
+  },
+  {
+    "id": "binary-inspection",
+    "name": "Read-only binary inspection",
+    "version": 1,
+    "description": "Local metadata and symbol inspection for authorized APK, IPA and binary artifacts.",
+    "tools": [
+      {"name":"aapt-badging","binary":"aapt","category":"mobile","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["dump","badging","{path}"],"description":"Read Android package metadata without extracting","enabled":true},
+      {"name":"otool-load-commands","binary":"otool","category":"mobile","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["-L","{path}"],"description":"Read linked libraries of an authorized Mach-O artifact","enabled":true},
+      {"name":"nm-symbols","binary":"nm","category":"mobile","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["-g","{path}"],"description":"Read external symbols of an authorized binary artifact","enabled":true},
+      {"name":"plutil-print","binary":"plutil","category":"mobile","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["-p","{path}"],"description":"Print an authorized property list without modifying it","enabled":true},
+      {"name":"zipinfo-list","binary":"zipinfo","category":"mobile","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["-l","{path}"],"description":"List archive contents without extracting","enabled":true},
+      {"name":"file-mime","binary":"file","category":"mobile","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["--mime-type","{path}"],"description":"Identify the MIME type of a local artifact","enabled":true},
+      {"name":"sha256sum","binary":"sha256sum","category":"mobile","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":["{path}"],"description":"Record the hash of a local artifact for evidence integrity","enabled":true},
+      {"name":"jq-read-file","binary":"jq","category":"source","risk":"low","needsApproval":false,"timeoutSec":30,"argsTemplate":[".","{path}"],"description":"Pretty-print an authorized local JSON artifact","enabled":true}
+    ]
+  },
+  {
+    "id": "device-readonly",
+    "name": "Read-only device adapters",
+    "version": 1,
+    "description": "Read-only device enumeration for explicitly authorized connected devices.",
+    "tools": [
+      {"name":"adb-logcat-dump","binary":"adb","category":"device","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["logcat","-d"],"description":"Dump existing logs from an authorized connected Android device","enabled":true},
+      {"name":"idevice-apps","binary":"ideviceapps","category":"device","risk":"low","needsApproval":false,"timeoutSec":60,"argsTemplate":["-u","{device}"],"description":"List installed apps on an authorized connected iOS device","enabled":true}
+    ]
+  }
+]

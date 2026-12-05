@@ -37,6 +37,15 @@ func TestHostInScope(t *testing.T) {
 	if hostInScope("github.com", []string{"source:https://github.com/ESA"}, nil) {
 		t.Error("a source-code scope rule must not authorize generic web requests")
 	}
+	bracketed := map[string]string{"host": "[2001:db8::1]:8080"}
+	argv := []string{"nmap", "[2001:db8::1]:8080"}
+	if err := checkSafety(argv, bracketed, []string{"2001:db8::/32"}, nil); err != nil {
+		t.Errorf("a bracketed IPv6 literal with a port must match its CIDR scope: %v", err)
+	}
+	if err := checkSafety(argv, bracketed, []string{"2001:db8::/32"}, []string{"[2001:db8::1]"}); err == nil ||
+		!strings.Contains(err.Error(), "excluded by program rules") {
+		t.Errorf("an excluded IPv6 address must stay excluded when written with brackets and a port: %v", err)
+	}
 }
 
 func TestCheckSafetyBlocksIMDSAndOutOfScope(t *testing.T) {
@@ -64,6 +73,76 @@ func TestCheckSafetyBlocksExcludedHost(t *testing.T) {
 		[]string{"*.reserveamerica.com"}, []string{"uat*.reserveamerica.com"})
 	if err == nil || !strings.Contains(err.Error(), "excluded by program rules") {
 		t.Fatalf("excluded UAT host should be blocked, got %v", err)
+	}
+}
+
+func TestCheckForbiddenArgClasses(t *testing.T) {
+	for _, argv := range [][]string{
+		{"curl", "http://169.254.169.254/latest/meta-data/"},
+		{"curl", "http://metadata.google.internal/computeMetadata/v1/"},
+		{"curl", "http://100.100.100.200/latest/meta-data/"},
+		{"cat", "/etc/shadow"},
+		{"cat", "/etc/passwd"},
+		{"cat", "/home/z7/.ssh/id_rsa"},
+		{"cat", "/home/z7/.aws/credentials"},
+		{"nmap", "--max-rate", "100000", "host.test"},
+		{"nmap", "-t5", "host.test"},
+		{"nmap", "--risk=3", "host.test"},
+		{"nuclei", "--batch", "-u", "https://host.test"},
+		{"sqlmap", "-y", "-u", "https://host.test"},
+		{"curl", "--csrf-token", "https://host.test"},
+		{"curl", "--ignore-proxy", "https://host.test"},
+		{"bash", "-c", "rm -rf /tmp/test"},
+		{"bash", "-c", ":(){ :|:& };:"},
+	} {
+		if err := checkForbiddenArgs(argv); err == nil ||
+			!strings.Contains(err.Error(), "safety policy") {
+			t.Errorf("forbidden argv should be blocked: %v, got %v", argv, err)
+		}
+	}
+	if err := checkForbiddenArgs([]string{"dig", "+short", "TXT", "example.test"}); err != nil {
+		t.Fatalf("benign argv should be allowed: %v", err)
+	}
+}
+
+func TestCappedWriterTruncation(t *testing.T) {
+	w := &cappedWriter{max: 4}
+	n, err := w.Write([]byte("abcdefgh"))
+	if err != nil || n != 8 {
+		t.Fatalf("Write must report full length: n=%d err=%v", n, err)
+	}
+	if w.String() != "abcd" || !w.truncated {
+		t.Fatalf("expected truncated 4-byte buffer, got %q truncated=%t", w.String(), w.truncated)
+	}
+	exact := &cappedWriter{max: 4}
+	if _, err := exact.Write([]byte("abcd")); err != nil {
+		t.Fatal(err)
+	}
+	if exact.String() != "abcd" || exact.truncated {
+		t.Fatalf("exact fill must not flag truncation: %q %t", exact.String(), exact.truncated)
+	}
+	empty := &cappedWriter{max: 0}
+	if _, err := empty.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if empty.String() != "" || !empty.truncated {
+		t.Fatalf("zero cap must drop all bytes: %q %t", empty.String(), empty.truncated)
+	}
+}
+
+func TestHostFromValueNormalization(t *testing.T) {
+	for _, c := range []struct{ input, want string }{
+		{"https://www.ESA.int:8443/api", "www.esa.int"},
+		{"https://user:pass@evil.test/path", "evil.test"},
+		{"https://[2001:DB8::1]:8080/api", "2001:db8::1"},
+		{"[2001:db8::1]:8080", "2001:db8::1"},
+		{"[2001:db8::1]", "2001:db8::1"},
+		{"10.0.0.5", "10.0.0.5"},
+		{"", ""},
+	} {
+		if got := hostFromValue(c.input); got != c.want {
+			t.Errorf("hostFromValue(%q) = %q, want %q", c.input, got, c.want)
+		}
 	}
 }
 
@@ -138,6 +217,85 @@ func TestBuildArgsIdentifiedGETStatusDoesNotDisplayBody(t *testing.T) {
 	joined := strings.Join(args, " ")
 	if !strings.Contains(joined, " -I -X GET ") || strings.Contains(joined, " -i ") {
 		t.Fatalf("GET-status tool must request headers only: %q", joined)
+	}
+}
+
+func TestDNSTXTAdapterIsScopeBound(t *testing.T) {
+	var tool *ToolDef
+	for _, candidate := range defaultTools() {
+		if candidate.Name == "dns-txt" {
+			tool = candidate
+			break
+		}
+	}
+	if tool == nil {
+		t.Fatal("dns-txt tool not registered")
+	}
+	if tool.Binary != "dig" || tool.NeedsApproval || !tool.Enabled {
+		t.Fatalf("dns-txt adapter must be enabled, low risk and argv-only: %+v", tool)
+	}
+	params := map[string]string{"domain": "esa.int"}
+	args, err := buildArgs(tool, params, &Task{}, Engagement{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.Join(args, " "), "dig +short TXT esa.int"; got != want {
+		t.Fatalf("unexpected dns-txt argv: %q, want %q", got, want)
+	}
+	if err := checkSafety(args, params, []string{"esa.int"}, nil); err != nil {
+		t.Fatalf("in-scope TXT lookup rejected: %v", err)
+	}
+	for _, c := range []struct{ domain, wantErr string }{
+		{"third.party.test", "out of scope"},
+		{"169.254.169.254", "safety policy"},
+	} {
+		p := map[string]string{"domain": c.domain}
+		argv := []string{"dig", "+short", "TXT", c.domain}
+		err := checkSafety(argv, p, []string{"esa.int"}, nil)
+		if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+			t.Errorf("dns-txt %q: expected error containing %q, got %v", c.domain, c.wantErr, err)
+		}
+	}
+}
+
+func TestIdentifiedJSONGETAdapter(t *testing.T) {
+	var tool *ToolDef
+	for _, candidate := range defaultTools() {
+		if candidate.Name == "http-get-identified-json" {
+			tool = candidate
+			break
+		}
+	}
+	if tool == nil {
+		t.Fatal("http-get-identified-json tool not registered")
+	}
+	if tool.Binary != "curl" || tool.NeedsApproval || !tool.Enabled {
+		t.Fatalf("JSON GET adapter must be enabled, low risk and argv-only: %+v", tool)
+	}
+	params := map[string]string{"url": "https://www.esa.int/api"}
+	if _, err := buildArgs(tool, params, &Task{}, Engagement{}); err == nil ||
+		!strings.Contains(err.Error(), "engagement username") {
+		t.Fatalf("JSON GET must require an engagement username, got %v", err)
+	}
+	args, err := buildArgs(tool, params, &Task{}, Engagement{Username: "z7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(args, " ")
+	for _, want := range []string{
+		"-A Intigriti-z7", "-H X-Intigriti-Username: z7", "-H Accept: application/json",
+		"--max-time 20", "https://www.esa.int/api",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("JSON GET argv missing %q: %s", want, joined)
+		}
+	}
+	if err := checkSafety(args, params, []string{"www.esa.int"}, nil); err != nil {
+		t.Fatalf("in-scope JSON GET rejected: %v", err)
+	}
+	if err := checkSafety(args, map[string]string{"url": "https://third.party.test/api"},
+		[]string{"www.esa.int"}, nil); err == nil || !strings.Contains(err.Error(), "out of scope") {
+		t.Fatalf("out-of-scope JSON GET should be blocked, got %v", err)
 	}
 }
 
