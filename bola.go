@@ -95,20 +95,29 @@ func harvestObjectIDsFromTraffic(entries []*TrafficEntry) []string {
 			for _, seg := range strings.Split(u.Path, "/") {
 				seg = strings.TrimSpace(seg)
 				if uuidRe.MatchString(seg) || (len(seg) >= 2 && isAllDigits(seg)) {
-					if !seen[seg] { seen[seg] = true; out = append(out, seg) }
+					if !seen[seg] {
+						seen[seg] = true
+						out = append(out, seg)
+					}
 				}
 			}
 			for k, vals := range u.Query() {
 				lk := strings.ToLower(k)
 				for _, val := range vals {
 					if ownerKeys[lk] || uuidRe.MatchString(val) || (isAllDigits(val) && len(val) >= 2) {
-						if !seen[val] { seen[val] = true; out = append(out, val) }
+						if !seen[val] {
+							seen[val] = true
+							out = append(out, val)
+						}
 					}
 				}
 			}
 		}
 		for _, id := range harvestObjectIDsFromBody(e.ResponseBody) {
-			if !seen[id] { seen[id] = true; out = append(out, id) }
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
 		}
 	}
 	sort.Strings(out)
@@ -116,20 +125,26 @@ func harvestObjectIDsFromTraffic(entries []*TrafficEntry) []string {
 }
 
 func isAllDigits(s string) bool {
-	if s == "" { return false }
-	for _, r := range s { if r < '0' || r > '9' { return false } }
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
 	return true
 }
 
 type BOLAReplayResult struct {
-	Status     Verdict            `json:"status"`
-	Confidence float64            `json:"confidence"`
-	Materiality string            `json:"materiality,omitempty"`
-	Reason     string             `json:"reason,omitempty"`
-	Primary    CapturedResponse   `json:"primary"`
-	Secondary  CapturedResponse   `json:"secondary"`
-	Diff       TrafficDiff        `json:"diff"`
-	Evidence   []Evidence         `json:"evidence,omitempty"`
+	Status      Verdict          `json:"status"`
+	Confidence  float64          `json:"confidence"`
+	Materiality string           `json:"materiality,omitempty"`
+	Reason      string           `json:"reason,omitempty"`
+	Primary     CapturedResponse `json:"primary"`
+	Secondary   CapturedResponse `json:"secondary"`
+	Diff        TrafficDiff      `json:"diff"`
+	Evidence    []Evidence       `json:"evidence,omitempty"`
 }
 
 type CapturedResponse struct {
@@ -177,7 +192,9 @@ func (s *Server) replayAsIdentity(ctx context.Context, method, rawURL, body, ide
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512*1024))
 	h := map[string]string{}
 	for k, v := range resp.Header {
-		if len(v) > 0 { h[k] = v[0] }
+		if len(v) > 0 {
+			h[k] = v[0]
+		}
 	}
 	reqDump := fmt.Sprintf("%s %s\nAuthorization: <redacted:%s>", method, rawURL, identityKey)
 	return CapturedResponse{Request: reqDump, Status: resp.StatusCode, Headers: h, Body: string(b), Identity: identityKey}, nil
@@ -262,7 +279,9 @@ func requestedIDs(method, rawURL, body string) map[string]bool {
 	if err == nil {
 		for _, seg := range strings.Split(u.Path, "/") {
 			seg = strings.TrimSpace(seg)
-			if seg == "" { continue }
+			if seg == "" {
+				continue
+			}
 			if uuidRe.MatchString(seg) || (isAllDigits(seg) && len(seg) >= 2) {
 				ids[seg] = true
 			}
@@ -297,11 +316,16 @@ func pickOwnerDiff(primaryBody, secondaryBody string, secondaryOwnIDs map[string
 	// index secondary by path
 	sByPath := map[string]jsonField{}
 	for _, f := range sFields {
-		// keep first? but sorted; use path as key
 		if _, exists := sByPath[f.Path]; !exists {
 			sByPath[f.Path] = f
 		}
 	}
+
+	var foreign []bolaOwnerEval
+	var own []bolaOwnerEval
+	var inconclusive []bolaOwnerEval
+	sawOwner := false
+
 	for _, pf := range pFields {
 		if !ownerKeys[strings.ToLower(pf.Leaf)] {
 			continue
@@ -315,36 +339,53 @@ func pickOwnerDiff(primaryBody, secondaryBody string, secondaryOwnIDs map[string
 		if pv == "" || sv == "" {
 			continue
 		}
-		if sv == pv {
-			// IDENTICAL owner field: do not skip.
-			// Compare that value against secondary identity's own ids.
-			if reqIDs[sv] {
-				return bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: true, Verdict: VerdictRejected, Reason: fmt.Sprintf("owner field %q identical but value is an echo of requested id", pf.Path)}, true
-			}
-			if len(secondaryOwnIDs) > 0 && secondaryOwnIDs[sv] {
-				return bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: true, Verdict: VerdictRejected, Reason: fmt.Sprintf("owner field %q identical and matches secondary identity's own id (secondary legitimately owns)", pf.Path)}, true
-			}
-			// Not in secondary own ids -> foreign owner (classic BOLA)
-			if len(secondaryOwnIDs) > 0 {
-				return bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: true, Verdict: VerdictVerified, Reason: fmt.Sprintf("owner field %q identical (%s) but not secondary identity's own id (foreign owner)", pf.Path, truncate(sv, 80))}, true
-			}
-			// No known secondary identity ids - cannot decide safely.
-			return bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: true, Verdict: VerdictInconclusive, Reason: fmt.Sprintf("owner field %q identical but secondary identity id claims unavailable", pf.Path)}, true
+		sawOwner = true
+		identical := sv == pv
+		isOwn := len(secondaryOwnIDs) > 0 && secondaryOwnIDs[sv]
+		isReqEcho := reqIDs[sv]
+
+		// Own-id first (applies to both identical and differing).
+		if isOwn {
+			own = append(own, bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: identical, Verdict: VerdictRejected,
+				Reason: fmt.Sprintf("owner field %q %s and matches secondary identity's own id (secondary legitimately owns)", pf.Path, map[bool]string{true: "identical", false: "differs"}[identical])})
+			continue
 		}
-		// DIFFERING owner field.
-		if len(secondaryOwnIDs) > 0 && secondaryOwnIDs[sv] {
-			return bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: false, Verdict: VerdictRejected, Reason: fmt.Sprintf("owner field %q differs but secondary value equals secondary identity's own id (two different owned objects)", pf.Path)}, true
+
+		if len(secondaryOwnIDs) == 0 {
+			inconclusive = append(inconclusive, bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: identical, Verdict: VerdictInconclusive,
+				Reason: fmt.Sprintf("owner field %q %s but secondary identity id claims unavailable", pf.Path, map[bool]string{true: "identical", false: "differs"}[identical])})
+			continue
 		}
-		if reqIDs[sv] {
-			return bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: false, Verdict: VerdictRejected, Reason: fmt.Sprintf("owner field %q differs but secondary value is an echo of requested id", pf.Path)}, true
+
+		// Value is not secondary's own id. If it's a requested-id echo AND we have
+		// no owner signal, reject as echo; but if it's requested id and not own id,
+		// that's a foreign-owner signal (object-by-id BOLA) => VERIFIED.
+		if isReqEcho {
+			foreign = append(foreign, bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: identical, Verdict: VerdictVerified,
+				Reason: fmt.Sprintf("owner field %q %s (%s) equals requested id but is not secondary identity's own id (foreign owner)", pf.Path, map[bool]string{true: "identical", false: "differs"}[identical], truncate(sv, 80))})
+			continue
 		}
-		// Differing and secondary value is foreign (or unknown identity) - treat as verified when we know identity; inconclusive if unknown.
-		if len(secondaryOwnIDs) > 0 {
-			return bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: false, Verdict: VerdictVerified, Reason: fmt.Sprintf("owner field %q differs (%s vs %s); secondary value is foreign to secondary identity", pf.Path, truncate(pv, 80), truncate(sv, 80))}, true
-		}
-		return bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: false, Verdict: VerdictInconclusive, Reason: fmt.Sprintf("owner field %q differs but secondary identity id claims unavailable", pf.Path)}, true
+
+		// Not own, not requested echo, identity known -> foreign owner.
+		foreign = append(foreign, bolaOwnerEval{Field: pf.Path, PrimaryVal: pv, SecondaryVal: sv, Identical: identical, Verdict: VerdictVerified,
+			Reason: fmt.Sprintf("owner field %q %s (%s) but not secondary identity's own id (foreign owner)", pf.Path, map[bool]string{true: "identical", false: "differs"}[identical], truncate(sv, 80))})
 	}
-	return bolaOwnerEval{Verdict: VerdictRejected, Reason: "no owner/tenant field found in JSON responses"}, false
+
+	// Aggregate: any foreign -> VERIFIED; else any own -> REJECTED; else inconclusive.
+	if len(foreign) > 0 {
+		return foreign[0], true
+	}
+	if len(own) > 0 {
+		// If multiple own fields all indicate legitimate ownership, reject.
+		return own[0], true
+	}
+	if len(inconclusive) > 0 {
+		return inconclusive[0], true
+	}
+	if !sawOwner {
+		return bolaOwnerEval{Verdict: VerdictRejected, Reason: "no owner/tenant field found in JSON responses"}, false
+	}
+	return bolaOwnerEval{Verdict: VerdictInconclusive, Reason: "owner fields present but no conclusive ownership signal"}, false
 }
 
 type jsonField struct {
@@ -364,12 +405,16 @@ func flattenJSONFields(body string) []jsonField {
 		switch t := v.(type) {
 		case map[string]any:
 			keys := make([]string, 0, len(t))
-			for k := range t { keys = append(keys, k) }
+			for k := range t {
+				keys = append(keys, k)
+			}
 			sort.Strings(keys)
 			for _, k := range keys {
 				val := t[k]
 				key := k
-				if prefix != "" { key = prefix + "." + k }
+				if prefix != "" {
+					key = prefix + "." + k
+				}
 				switch vv := val.(type) {
 				case string:
 					out = append(out, jsonField{Path: key, Leaf: k, Value: vv})
@@ -388,7 +433,9 @@ func flattenJSONFields(body string) []jsonField {
 	}
 	walk("", v)
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Path != out[j].Path { return out[i].Path < out[j].Path }
+		if out[i].Path != out[j].Path {
+			return out[i].Path < out[j].Path
+		}
 		return out[i].Value < out[j].Value
 	})
 	return out
