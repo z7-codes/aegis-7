@@ -14,18 +14,38 @@
     "minSizePx": 24
   },
   "palette": {
-    "field": { "hex": "#0B0C0E", "role": "background" },
-    "ink": { "hex": "#EDEAE3", "role": "primary text" },
-    "signal": { "hex": "#E8A33D", "role": "accent, mark, focus, links" },
-    "muted": { "hex": "#8B8F96", "role": "secondary text" },
-    "line": { "hex": "#24262B", "role": "borders, rules" },
-    "pass": { "hex": "#6FA36F", "role": "detected / pass" },
-    "fail": { "hex": "#C4553F", "role": "missing / fail" }
+    "field": { "hex": "#FBFBF9", "role": "light background / field" },
+    "surface": { "hex": "#FFFFFF", "role": "panels and surfaces" },
+    "ink": { "hex": "#0E1013", "role": "primary text" },
+    "muted": { "hex": "#5F6570", "role": "secondary text" },
+    "rule": { "hex": "#E4E2DC", "role": "borders, rules (1px)" },
+    "signal": { "hex": "#A96300", "role": "amber accent, mark, focus, links (brand signal)" },
+    "live": { "hex": "#C4121F", "role": "crimson live/running/recording only" },
+    "pass": { "hex": "#2F7D4F", "role": "pass / detected / ok" },
+    "fail": { "hex": "#B3402E", "role": "fail / missing / risk" }
+  },
+  "dark": {
+    "field": "#0B0D10",
+    "surface": "#14181D",
+    "ink": "#E7E9ED",
+    "muted": "#A3AAB4",
+    "rule": "#2A3038",
+    "signal": "#E8A33D",
+    "live": "#FF4D5E",
+    "pass": "#6FCF97",
+    "fail": "#F06A5A"
   },
   "type": {
     "display": "geometric grotesque, 700, tracking -0.02em",
     "ui": "system sans stack",
     "data": "ui-monospace, SFMono-Regular, Menlo, monospace"
+  },
+  "ui": {
+    "radius": "3px",
+    "borders": "1px rules",
+    "motion": "120ms, prefers-reduced-motion respected",
+    "density": "comfortable / dense toggle",
+    "theme": "light-first, dark variant, localStorage + prefers-color-scheme"
   },
   "assets": {
     "mark": "assets/logo/mark.svg",
@@ -38,7 +58,7 @@
   },
   "rules": {
     "markOnDark": true,
-    "markOnLight": "only with the ink variant, never amber on white",
-    "never": ["stretch", "recolor outside palette", "add glow", "rotate", "outline the wordmark", "set the wordmark in a serif"]
+    "markOnLight": "use signal amber (#A96300) mark on light field; keep contrast",
+    "never": ["stretch", "recolor outside palette", "add glow", "rotate", "outline the wordmark", "set the wordmark in a serif", "use crimson for decoration (live only)"]
   }
 }
