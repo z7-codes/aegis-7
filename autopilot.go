@@ -134,6 +134,12 @@ func (s *Server) startAutopilot(in AutopilotConfig) (*AutopilotRun, error) {
 	if in.MaxMinutes <= 0 {
 		in.MaxMinutes = defaultAutopilotMaxMinutes()
 	}
+	// Apply engagement constraints (if set) before validation.
+	var constraints Constraints
+	s.store.View(func(st *State) { constraints = st.Engagement.Constraints })
+	if constraints.RequestBudget > 0 {
+		in.Budget = constraints.RequestBudget
+	}
 	if in.Budget <= 0 {
 		return nil, errors.New("budget must be > 0")
 	}
@@ -187,8 +193,16 @@ func (s *Server) startAutopilot(in AutopilotConfig) (*AutopilotRun, error) {
 	err := s.store.Update(func(st *State) error {
 		st.Engagement.Mode = EngagementModeAutopilot
 		st.Engagement.MaxRequests = in.Budget
-		if st.Engagement.MaxRPS <= 0 {
+		// Constraints override engagement values.
+		if st.Engagement.Constraints.MaxRPS > 0 {
+			st.Engagement.MaxRPS = st.Engagement.Constraints.MaxRPS
+		} else if st.Engagement.MaxRPS <= 0 {
 			st.Engagement.MaxRPS = 5
+		}
+		if st.Engagement.Constraints.RequestBudget > 0 {
+			st.Engagement.MaxRequests = st.Engagement.Constraints.RequestBudget
+			in.Budget = st.Engagement.Constraints.RequestBudget
+			rt.run.MaxRequests = in.Budget
 		}
 		if strings.TrimSpace(st.Engagement.Username) == "" {
 			st.Engagement.Username = "aegis7-autopilot"
@@ -226,6 +240,26 @@ func (s *Server) startAutopilot(in AutopilotConfig) (*AutopilotRun, error) {
 		s.autopilot = nil
 		s.autopilotMu.Unlock()
 		return nil, err
+	}
+	// Refuse to start if budget cannot pay for the first candidate.
+	firstCands, _ := s.autopilotCandidates(rt, map[string]int{})
+	if len(firstCands) == 0 {
+		rt.mu.Lock(); rt.run.Status = "failed"; rt.run.StopReason = "no-candidates"; rt.run.FinishedAt = now(); rt.mu.Unlock()
+		_ = s.store.Update(func(st *State) error { st.Engagement.Mode = EngagementModeManual; return nil })
+		close(rt.done)
+		s.autopilotMu.Lock(); s.autopilot = nil; s.autopilotMu.Unlock()
+		return nil, fmt.Errorf("refused to start: no candidates available under current constraints")
+	}
+	first := firstCands[0]
+	firstCost := RequestCost(first.Tool, first.Params)
+	if firstCost <= 0 { firstCost = 1 }
+	if first.OracleID != "" { firstCost += OracleProbeCost(first.OracleID) }
+	if in.Budget < firstCost {
+		rt.mu.Lock(); rt.run.Status = "failed"; rt.run.StopReason = "budget"; rt.run.FinishedAt = now(); rt.mu.Unlock()
+		_ = s.store.Update(func(st *State) error { st.Engagement.Mode = EngagementModeManual; return nil })
+		close(rt.done)
+		s.autopilotMu.Lock(); s.autopilot = nil; s.autopilotMu.Unlock()
+		return nil, fmt.Errorf("refused to start: requestBudget %d < first candidate cost %d (%s)", in.Budget, firstCost, first.Tool)
 	}
 	go s.autopilotLoop(rt)
 	rt.mu.Lock()
@@ -317,23 +351,47 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 			continue
 		}
 
+		estCost := RequestCost(cand.Tool, cand.Params)
+		if estCost <= 0 { estCost = 1 }
+		oracleCost := 0
+		if cand.OracleID != "" {
+			oracleCost = OracleProbeCost(cand.OracleID)
+		}
+		estTotal := estCost + oracleCost
 		rt.mu.Lock()
+		remaining := cfg.Budget - rt.run.RequestsUsed
+		if estTotal > remaining {
+			rt.mu.Unlock()
+			s.finishAutopilot(rt, "budget")
+			return
+		}
+		// Reserve estimate before the step.
+		rt.run.RequestsUsed += estTotal
 		rt.run.Steps++
 		stepNo := rt.run.Steps
 		rt.mu.Unlock()
 		cand.CallID = fmt.Sprintf("step_%s_%d", rt.run.ID, stepNo)
 		cand.ID = cand.CallID
+		cand.RequestCost = estCost
 
-		argv, result, verdict, evidence, _ := s.step(nil, cand)
+		argv, result, oracleRes, evidence, _ := s.step(nil, cand)
 		_ = argv
+		actualCost := RequestCost(cand.Tool, cand.Params)
+		if actualCost <= 0 { actualCost = 1 }
+		// Reconcile with actual tool-side count when known; oracle cost stays declared.
+		actualTotal := actualCost + oracleCost
+		if actualTotal != estTotal {
+			rt.mu.Lock()
+			rt.run.RequestsUsed += (actualTotal - estTotal)
+			rt.mu.Unlock()
+		}
 		if (cand.Source == "autopilot-html-extract" || cand.Source == "autopilot-katana") && strings.TrimSpace(result.Result) != "" {
 			s.autopilotIngestDiscovered(rt.run.TaskID, cfg.Target, result.Result, cfg.Scope)
 		}
-		s.autopilotMaybeRecordFinding(rt, cand, result, verdict, evidence, verifiedSigs)
+		s.autopilotMaybeRecordFinding(rt, cand, result, oracleRes, evidence, verifiedSigs)
 
 		rt.mu.Lock()
-		rt.run.RequestsUsed++
-		switch verdict {
+		switch oracleRes.Status {
 		case VerdictVerified:
 			rt.run.Verified++
 			if strings.Contains(strings.ToLower(cand.Reason), "low-materiality") || strings.Contains(strings.ToLower(cand.Surface), "health") || strings.Contains(strings.ToLower(cand.Surface), "version") || strings.Contains(strings.ToLower(cand.Surface), "ping") || strings.Contains(strings.ToLower(cand.Surface), "health_check") || strings.Contains(strings.ToLower(cand.Surface), "status") {
@@ -467,9 +525,22 @@ func (s *Server) autopilotCandidates(rt *autopilotRuntime, attempts map[string]i
 		}
 		return rc[i].idx < rc[j].idx
 	})
+	var constraints Constraints
+	s.store.View(func(st *State) { constraints = st.Engagement.Constraints })
 	cands = cands[:0]
 	for _, r := range rc {
-		cands = append(cands, r.c)
+		c := r.c
+		if constraints.NoNuclei && (c.Tool == "autopilot-nuclei" || c.Tool == "nuclei") {
+			continue
+		}
+		if (constraints.NoCrawl || constraints.NoDirBrute) && (c.Tool == "autopilot-ffuf" || c.Tool == "ffuf") {
+			continue
+		}
+		if constraints.NoCrawl && (c.Tool == "autopilot-katana" || c.Tool == "katana") {
+			continue
+		}
+		c.RequestCost = RequestCost(c.Tool, c.Params)
+		cands = append(cands, c)
 	}
 	_ = stSnap
 	return cands, nil
@@ -499,18 +570,23 @@ func (s *Server) autopilotOracleCandidates(taskID string, cfg AutopilotConfig, a
 		uniq = append(uniq, u)
 	}
 	// Add common same-origin probe surfaces for oracle enumeration.
-	commonPaths := []string{"/", "/search", "/api/search", "/rest/products/search", "/api/Products", "/graphql", "/api/users", "/login", "/api/login", "/rest/user/login"}
-	for _, baseU := range []string{strings.TrimRight(cfg.Target, "/")} {
-		pu, err := url.Parse(baseU)
-		if err != nil {
-			continue
-		}
-		base := pu.Scheme + "://" + pu.Host
-		for _, cp := range commonPaths {
-			cu := base + cp
-			if !seenSurface[cu] {
-				seenSurface[cu] = true
-				uniq = append(uniq, cu)
+	// NoCrawl constraint: discovery only from already-captured traffic and links in fetched bodies.
+	var constraints Constraints
+	s.store.View(func(st *State) { constraints = st.Engagement.Constraints })
+	if !constraints.NoCrawl {
+		commonPaths := []string{"/", "/search", "/api/search", "/rest/products/search", "/api/Products", "/graphql", "/api/users", "/login", "/api/login", "/rest/user/login"}
+		for _, baseU := range []string{strings.TrimRight(cfg.Target, "/")} {
+			pu, err := url.Parse(baseU)
+			if err != nil {
+				continue
+			}
+			base := pu.Scheme + "://" + pu.Host
+			for _, cp := range commonPaths {
+				cu := base + cp
+				if !seenSurface[cu] {
+					seenSurface[cu] = true
+					uniq = append(uniq, cu)
+				}
 			}
 		}
 	}
@@ -541,11 +617,16 @@ func (s *Server) autopilotOracleCandidates(taskID string, cfg AutopilotConfig, a
 			switch oid {
 			case "oracle-exposure":
 				b := strings.TrimRight(u, "/")
-				// probe base and common exposure paths
-				if p, err := url.Parse(b); err == nil {
-					base := p.Scheme + "://" + p.Host
-					for _, ep := range exposurePaths {
-						probes = append(probes, struct{ url, payload string }{base + ep, ""})
+				// probe base and common exposure paths.
+				// NoCrawl constraint: hardcoded common/exposure paths are speculative
+				// discovery, not already-captured traffic or links in fetched bodies,
+				// so they are gated off under NoCrawl.
+				if !constraints.NoCrawl {
+					if p, err := url.Parse(b); err == nil {
+						base := p.Scheme + "://" + p.Host
+						for _, ep := range exposurePaths {
+							probes = append(probes, struct{ url, payload string }{base + ep, ""})
+						}
 					}
 				}
 				probes = append(probes, struct{ url, payload string }{u, ""})
@@ -736,6 +817,8 @@ func (s *Server) autopilotCapabilityCandidates(taskID string, cfg AutopilotConfi
 	target := cfg.Target
 	paramsURL := map[string]string{"url": target}
 	out := []StepCandidate{}
+	var constraints Constraints
+	s.store.View(func(st *State) { constraints = st.Engagement.Constraints })
 	toolFor := func(name string) bool {
 		ok := false
 		s.store.View(func(st *State) {
@@ -749,22 +832,23 @@ func (s *Server) autopilotCapabilityCandidates(taskID string, cfg AutopilotConfi
 		return ok
 	}
 	// Discovery: katana if detected, else built-in same-origin extractor via http-get-identified.
-	if toolFor("autopilot-katana") {
+	// NoCrawl disables katana; the html-extract fallback only reads fetched bodies (allowed).
+	if !constraints.NoCrawl && toolFor("autopilot-katana") {
 		sig := huntSignature(taskID, "autopilot-katana", paramsURL)
 		out = append(out, StepCandidate{TaskID: taskID, Tool: "autopilot-katana", Params: paramsURL, Rationale: "Autopilot discovery crawl", Signature: sig, Reason: "capability:discovery", Source: "autopilot-katana", Surface: target, Mode: EngagementModeAutopilot, AllowStateChange: cfg.AllowStateChange})
-	} else {
+	} else if !constraints.NoCrawl {
 		sig := huntSignature(taskID, "http-get-identified", map[string]string{"url": target, "_autopilot": "extract"})
 		out = append(out, StepCandidate{TaskID: taskID, Tool: "http-get-identified", Params: paramsURL, Rationale: "Autopilot built-in same-origin anchor/script extractor", Signature: sig, Reason: "capability:discovery-fallback", Source: "autopilot-html-extract", Surface: target, Mode: EngagementModeAutopilot, AllowStateChange: cfg.AllowStateChange})
 	}
-	// ffuf param mining
+	// ffuf param mining / dir brute
 	wordlist := autopilotWordlist()
 	ffufParams := map[string]string{"url": target, "wordlist": wordlist}
-	if cfg.Budget >= 4 && toolFor("autopilot-ffuf") {
+	if cfg.Budget >= 4 && !constraints.NoCrawl && !constraints.NoDirBrute && toolFor("autopilot-ffuf") {
 		sig := huntSignature(taskID, "autopilot-ffuf", ffufParams)
 		out = append(out, StepCandidate{TaskID: taskID, Tool: "autopilot-ffuf", Params: ffufParams, Rationale: "Autopilot parameter mining", Signature: sig, Reason: "capability:param-mining", Source: "autopilot-ffuf", Surface: target, Mode: EngagementModeAutopilot, AllowStateChange: cfg.AllowStateChange})
 	}
 	// nuclei exposure/misconfig
-	if cfg.Budget >= 4 && toolFor("autopilot-nuclei") {
+	if cfg.Budget >= 4 && !constraints.NoNuclei && toolFor("autopilot-nuclei") {
 		sig := huntSignature(taskID, "autopilot-nuclei", paramsURL)
 		out = append(out, StepCandidate{TaskID: taskID, Tool: "autopilot-nuclei", Params: paramsURL, Rationale: "Autopilot nuclei exposure/misconfig scan", Signature: sig, Reason: "capability:nuclei", Source: "autopilot-nuclei", Surface: target, Mode: EngagementModeAutopilot, AllowStateChange: cfg.AllowStateChange})
 	}
@@ -848,12 +932,14 @@ func (s *Server) autopilotIngestDiscovered(taskID, baseURL, body string, scope [
 	})
 }
 
-func (s *Server) autopilotMaybeRecordFinding(rt *autopilotRuntime, cand StepCandidate, result ToolCall, verdict Verdict, evidence []Evidence, verifiedSigs map[string]bool) {
-	if verdict != VerdictVerified || cand.OracleID == "" {
+func (s *Server) autopilotMaybeRecordFinding(rt *autopilotRuntime, cand StepCandidate, result ToolCall, oracleRes OracleResult, evidence []Evidence, verifiedSigs map[string]bool) {
+	if oracleRes.Status != VerdictVerified || cand.OracleID == "" {
 		return
 	}
-	o, ok := Get(cand.OracleID)
-	if !ok {
+	if !Reportable(oracleRes) {
+		return
+	}
+	if verifiedSigs[cand.Signature] {
 		return
 	}
 	req, resp := "", ""
@@ -866,13 +952,7 @@ func (s *Server) autopilotMaybeRecordFinding(rt *autopilotRuntime, cand StepCand
 		}
 	}
 	caseObj := &Case{Surface: cand.Surface, Request: req, Response: resp, Payload: cand.Payload, Baseline: cand.Baseline}
-	res := o.Verify(context.Background(), caseObj)
-	if !Reportable(res) {
-		return
-	}
-	if verifiedSigs[cand.Signature] {
-		return
-	}
+	res := oracleRes
 	rt.mu.Lock()
 	runID := rt.run.ID
 	taskID := rt.run.TaskID
@@ -917,6 +997,7 @@ func (s *Server) autopilotMaybeRecordFinding(rt *autopilotRuntime, cand StepCand
 		FoundAt:     time.Now().UTC(),
 		OracleID:    cand.OracleID,
 	}
+	o, _ := Get(cand.OracleID)
 	_, _ = fs.Record(context.Background(), caseObj, o, draft)
 	verifiedSigs[cand.Signature] = true
 	_ = s.store.Update(func(st *State) error {

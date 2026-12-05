@@ -4,10 +4,55 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
+	"time"
 )
+
+// RequestCost estimates how many HTTP requests a tool invocation will make.
+// Budget accounting uses this estimate before execution and reconciles with
+// the actual count after when the tool reports one.
+func RequestCost(tool string, params map[string]string) int {
+	switch strings.TrimSpace(tool) {
+	case "nuclei", "autopilot-nuclei":
+		return 40
+	case "katana", "autopilot-katana":
+		return 25
+	case "ffuf", "autopilot-ffuf":
+		wl := ""
+		if params != nil {
+			wl = params["wordlist"]
+		}
+		if wl == "" {
+			return 1
+		}
+		b, err := os.ReadFile(wl)
+		if err != nil {
+			return 1
+		}
+		n := 0
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.TrimSpace(line) != "" {
+				n++
+			}
+		}
+		if n <= 0 {
+			return 1
+		}
+		return n
+	case "browser-dom":
+		return 3
+	default:
+		if strings.HasPrefix(strings.TrimSpace(tool), "http-") {
+			return 1
+		}
+		return 1
+	}
+}
 
 // StepCandidate is the single input to step(). Manual mode fills ApprovalID;
 // autopilot mode fills the discovery/ranking fields and leaves ApprovalID empty.
@@ -29,6 +74,7 @@ type StepCandidate struct {
 	Mode             string            `json:"mode"`
 	AllowStateChange bool              `json:"allowStateChange,omitempty"`
 	StandingToken    string            `json:"standingToken,omitempty"`
+	RequestCost      int               `json:"requestCost,omitempty"`
 }
 
 // StepRecord is one append-only line in autopilot/steps.jsonl. A line is never
@@ -59,10 +105,10 @@ const (
 // re-checks scope and safety at execution time, applies the shared rate gate,
 // runs the tool, persists the result and returns the oracle verdict.
 //
-// The return tuple is (argv, result, verdict, evidence, state). State is
+// The return tuple is (argv, result, oracleRes, evidence, state). State is
 // "ok", "blocked" or "failed"; on failure result.Result carries the error.
-func (s *Server) step(task *Task, cand StepCandidate) (argv []string, result ToolCall, verdict Verdict, evidence []Evidence, state string) {
-	verdict = VerdictInconclusive
+func (s *Server) step(task *Task, cand StepCandidate) (argv []string, result ToolCall, oracleRes OracleResult, evidence []Evidence, state string) {
+	oracleRes = OracleResult{Status: VerdictInconclusive}
 	evidence = []Evidence{}
 
 	var toolCopy ToolDef
@@ -218,6 +264,7 @@ func (s *Server) step(task *Task, cand StepCandidate) (argv []string, result Too
 	if err != nil {
 		result = ToolCall{ID: cand.CallID, Tool: cand.Tool, Status: "failed", Result: err.Error(), At: now()}
 		state = stepStateBlocked
+		oracleRes = OracleResult{Status: VerdictRejected}
 		s.appendStepRecord(StepRecord{
 			TaskID: taskID, Candidate: cand.ID, Signature: cand.Signature, Tool: cand.Tool,
 			Status: "blocked", Verdict: VerdictRejected, Reason: err.Error(),
@@ -292,15 +339,26 @@ func (s *Server) step(task *Task, cand StepCandidate) (argv []string, result Too
 	}
 
 	request := stepRequest(preparedArgs, preparedParams)
-	verdict, evidence = stepVerdict(cand, request, fullOutput, artifactPath, runErr)
+	oracleRes, evidence = s.stepVerdict(cand, request, fullOutput, artifactPath, runErr, maxRPS)
 	state = stepStateOK
 	if runErr != nil {
 		state = stepStateFailed
 	}
+	actualReqs := RequestCost(cand.Tool, preparedParams)
+	if actualReqs <= 0 {
+		actualReqs = 1
+	}
+	// Oracle probe budget is accounted in the oracle result path; record the
+	// tool-side actual (estimate==actual unless tool reports). Oracle probes run
+	// through the rate-gated client.
+	oracleReqs := 0
+	if cand.OracleID != "" && runErr == nil {
+		oracleReqs = OracleProbeCost(cand.OracleID)
+	}
 	s.appendStepRecord(StepRecord{
 		At: now(), RunID: cand.ID, TaskID: taskID, Candidate: cand.ID, Signature: cand.Signature,
-		Tool: cand.Tool, Argv: preparedArgs, Status: result.Status, Verdict: verdict,
-		Evidence: evidence, ElapsedMS: elapsed.Milliseconds(), Reason: cand.Reason, Requests: 1,
+		Tool: cand.Tool, Argv: preparedArgs, Status: result.Status, Verdict: oracleRes.Status,
+		Evidence: evidence, ElapsedMS: elapsed.Milliseconds(), Reason: cand.Reason, Requests: actualReqs + oracleReqs,
 	})
 	return
 }
@@ -319,20 +377,66 @@ func (s *Server) appendStepRecord(rec StepRecord) {
 	_ = appendJSONLine(path, rec)
 }
 
-func stepVerdict(cand StepCandidate, request, response, artifact string, runErr error) (Verdict, []Evidence) {
+type rateGateRoundTripper struct {
+	base http.RoundTripper
+	rate *rateGate
+	rps  int
+}
+
+func (rt *rateGateRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	if rt.rate != nil {
+		rt.rate.wait(rt.rps)
+	}
+	base := rt.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(req)
+}
+
+func (s *Server) oracleHTTPClient(maxRPS int) *http.Client {
+	return &http.Client{Timeout: 10 * time.Second, Transport: &rateGateRoundTripper{base: http.DefaultTransport, rate: s.rate, rps: maxRPS}}
+}
+
+func surfaceFromTarget(raw string) *Surface {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u == nil || u.String() == "" {
+		return &Surface{URL: strings.TrimSpace(raw), Method: "GET"}
+	}
+	surf := &Surface{URL: u.String(), Method: "GET"}
+	params := []Param{}
+	for k, vals := range u.Query() {
+		v := ""
+		if len(vals) > 0 {
+			v = vals[0]
+		}
+		params = append(params, Param{Name: k, Value: v, In: "query", Source: "url"})
+	}
+	sort.Slice(params, func(i, j int) bool { return params[i].Name < params[j].Name })
+	surf.Params = params
+	return surf
+}
+
+func (s *Server) stepVerdict(cand StepCandidate, request, response, artifact string, runErr error, maxRPS int) (OracleResult, []Evidence) {
 	out := []Evidence{{Type: "tool-output", Artifact: artifact, Request: request, Response: response}}
 	if runErr != nil || cand.OracleID == "" {
-		return VerdictInconclusive, out
+		return OracleResult{Status: VerdictInconclusive}, out
 	}
 	o, ok := Get(cand.OracleID)
 	if !ok {
-		return VerdictInconclusive, out
+		return OracleResult{Status: VerdictInconclusive}, out
 	}
 	res := o.Verify(context.Background(), &Case{
-		Surface: cand.Surface, Request: request, Response: response,
-		Payload: cand.Payload, Baseline: cand.Baseline,
+		Surface:          cand.Surface,
+		Request:          request,
+		Response:         response,
+		Payload:          cand.Payload,
+		Baseline:         cand.Baseline,
+		SurfaceMap:       surfaceFromTarget(cand.Surface),
+		Client:           s.oracleHTTPClient(maxRPS),
+		AllowStateChange: cand.AllowStateChange,
 	})
-	return res.Status, append(res.Evidence, out...)
+	return res, append(res.Evidence, out...)
 }
 
 // stepRequest turns the redacted argv back into a raw HTTP request so the
