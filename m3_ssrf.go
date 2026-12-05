@@ -28,6 +28,8 @@ type ssrfOracle struct{}
 
 func (ssrfOracle) ID() string { return "oracle-ssrf" }
 
+func (ssrfOracle) ProbeCost() int { return 3 }
+
 func (ssrfOracle) Verify(ctx context.Context, c *Case) OracleResult {
 	if c == nil {
 		return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}

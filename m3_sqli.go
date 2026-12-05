@@ -24,6 +24,8 @@ type sqliOracle struct{}
 
 func (sqliOracle) ID() string { return "oracle-sqli" }
 
+func (sqliOracle) ProbeCost() int { return 18 }
+
 func (sqliOracle) Verify(ctx context.Context, c *Case) OracleResult {
 	if c == nil {
 		return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}

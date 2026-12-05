@@ -15,6 +15,8 @@ type sstiOracle struct{}
 
 func (sstiOracle) ID() string { return "oracle-ssti" }
 
+func (sstiOracle) ProbeCost() int { return 5 }
+
 var sstiPayloads = []string{
 	"{{7*7}}", "${7*7}", "<%= 7*7 %>", "#{7*7}", "{7*7}", "[[7*7]]", "{{7+7}}",
 }

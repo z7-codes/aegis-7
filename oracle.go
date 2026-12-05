@@ -63,6 +63,29 @@ type Oracle interface {
 	Verify(ctx context.Context, c *Case) OracleResult
 }
 
+// ProbeCostOracle declares how many HTTP requests Verify may spend.
+type ProbeCostOracle interface {
+	Oracle
+	ProbeCost() int
+}
+
+// OracleProbeCost returns the declared probe cost for a registered oracle.
+func OracleProbeCost(id string) int {
+	o, ok := Get(strings.TrimSpace(id))
+	if !ok {
+		return 0
+	}
+	pc, ok := o.(interface{ ProbeCost() int })
+	if !ok {
+		return 0
+	}
+	n := pc.ProbeCost()
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
 // Reportable implements the §5 FP gate: only VERIFIED results at or above
 // 0.85 confidence reach findings.jsonl.
 func Reportable(r OracleResult) bool {

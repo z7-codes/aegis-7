@@ -34,6 +34,8 @@ type lfiOracle struct{}
 
 func (lfiOracle) ID() string { return "oracle-lfi" }
 
+func (lfiOracle) ProbeCost() int { return 4 }
+
 func (lfiOracle) Verify(ctx context.Context, c *Case) OracleResult {
 	if c == nil {
 		return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}

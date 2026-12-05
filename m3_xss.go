@@ -31,6 +31,8 @@ type xssOracle struct {
 
 func (o xssOracle) ID() string { return o.id }
 
+func (o xssOracle) ProbeCost() int { return 6 }
+
 func (o xssOracle) Verify(ctx context.Context, c *Case) OracleResult {
 	if c == nil {
 		return OracleResult{Status: VerdictRejected, Confidence: 0.9, Evidence: []Evidence{}}
