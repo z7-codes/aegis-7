@@ -244,21 +244,37 @@ func (s *Server) startAutopilot(in AutopilotConfig) (*AutopilotRun, error) {
 	// Refuse to start if budget cannot pay for the first candidate.
 	firstCands, _ := s.autopilotCandidates(rt, map[string]int{})
 	if len(firstCands) == 0 {
-		rt.mu.Lock(); rt.run.Status = "failed"; rt.run.StopReason = "no-candidates"; rt.run.FinishedAt = now(); rt.mu.Unlock()
+		rt.mu.Lock()
+		rt.run.Status = "failed"
+		rt.run.StopReason = "no-candidates"
+		rt.run.FinishedAt = now()
+		rt.mu.Unlock()
 		_ = s.store.Update(func(st *State) error { st.Engagement.Mode = EngagementModeManual; return nil })
 		close(rt.done)
-		s.autopilotMu.Lock(); s.autopilot = nil; s.autopilotMu.Unlock()
+		s.autopilotMu.Lock()
+		s.autopilot = nil
+		s.autopilotMu.Unlock()
 		return nil, fmt.Errorf("refused to start: no candidates available under current constraints")
 	}
 	first := firstCands[0]
 	firstCost := RequestCost(first.Tool, first.Params)
-	if firstCost <= 0 { firstCost = 1 }
-	if first.OracleID != "" { firstCost += OracleProbeCost(first.OracleID) }
+	if firstCost <= 0 {
+		firstCost = 1
+	}
+	if first.OracleID != "" {
+		firstCost += OracleProbeCost(first.OracleID)
+	}
 	if in.Budget < firstCost {
-		rt.mu.Lock(); rt.run.Status = "failed"; rt.run.StopReason = "budget"; rt.run.FinishedAt = now(); rt.mu.Unlock()
+		rt.mu.Lock()
+		rt.run.Status = "failed"
+		rt.run.StopReason = "budget"
+		rt.run.FinishedAt = now()
+		rt.mu.Unlock()
 		_ = s.store.Update(func(st *State) error { st.Engagement.Mode = EngagementModeManual; return nil })
 		close(rt.done)
-		s.autopilotMu.Lock(); s.autopilot = nil; s.autopilotMu.Unlock()
+		s.autopilotMu.Lock()
+		s.autopilot = nil
+		s.autopilotMu.Unlock()
 		return nil, fmt.Errorf("refused to start: requestBudget %d < first candidate cost %d (%s)", in.Budget, firstCost, first.Tool)
 	}
 	go s.autopilotLoop(rt)
@@ -352,20 +368,24 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 		}
 
 		estCost := RequestCost(cand.Tool, cand.Params)
-		if estCost <= 0 { estCost = 1 }
+		if estCost <= 0 {
+			estCost = 1
+		}
 		oracleCost := 0
 		if cand.OracleID != "" {
 			oracleCost = OracleProbeCost(cand.OracleID)
 		}
 		estTotal := estCost + oracleCost
 		rt.mu.Lock()
-		remaining := cfg.Budget - rt.run.RequestsUsed
+		usedBefore := rt.run.RequestsUsed
+		remaining := cfg.Budget - usedBefore
 		if estTotal > remaining {
 			rt.mu.Unlock()
 			s.finishAutopilot(rt, "budget")
 			return
 		}
-		// Reserve estimate before the step.
+		// Reserve the estimate before the step; reconcile with measured requests
+		// after the step so the reported count tracks the wire, not the estimate.
 		rt.run.RequestsUsed += estTotal
 		rt.run.Steps++
 		stepNo := rt.run.Steps
@@ -373,13 +393,24 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 		cand.CallID = fmt.Sprintf("step_%s_%d", rt.run.ID, stepNo)
 		cand.ID = cand.CallID
 		cand.RequestCost = estCost
+		cand.Estimate = estTotal
+		// Hard-cap oracle replay to what the remaining budget can pay for after
+		// the tool request. This prevents a declared ProbeCost under-estimate
+		// from pushing the run past its budget.
+		oracleCap := cfg.Budget - usedBefore - estCost
+		if oracleCap < 0 {
+			oracleCap = 0
+		}
+		cand.wire = &wireBudget{limit: int64(oracleCap)}
 
 		argv, result, oracleRes, evidence, _ := s.step(nil, cand)
 		_ = argv
 		actualCost := RequestCost(cand.Tool, cand.Params)
-		if actualCost <= 0 { actualCost = 1 }
-		// Reconcile with actual tool-side count when known; oracle cost stays declared.
-		actualTotal := actualCost + oracleCost
+		if actualCost <= 0 {
+			actualCost = 1
+		}
+		// Reconcile using the oracle requests actually sent.
+		actualTotal := actualCost + cand.wire.count()
 		if actualTotal != estTotal {
 			rt.mu.Lock()
 			rt.run.RequestsUsed += (actualTotal - estTotal)
@@ -394,7 +425,7 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 		switch oracleRes.Status {
 		case VerdictVerified:
 			rt.run.Verified++
-			if strings.Contains(strings.ToLower(cand.Reason), "low-materiality") || strings.Contains(strings.ToLower(cand.Surface), "health") || strings.Contains(strings.ToLower(cand.Surface), "version") || strings.Contains(strings.ToLower(cand.Surface), "ping") || strings.Contains(strings.ToLower(cand.Surface), "health_check") || strings.Contains(strings.ToLower(cand.Surface), "status") {
+			if strings.Contains(strings.ToLower(cand.Reason), "low-materiality") || isLowMaterialitySurface(cand.Surface) {
 				rt.run.VerifiedLowMat++
 			} else {
 				rt.run.VerifiedMaterial++
@@ -677,7 +708,7 @@ func (s *Server) autopilotOracleCandidates(taskID string, cfg AutopilotConfig, a
 				reason := "capability:oracle:" + oid
 				probeScore := baseScore
 				lp := strings.ToLower(probeURL)
-				lowMat := oid == "oracle-exposure" && (strings.Contains(lp, "health") || strings.Contains(lp, "status") || strings.Contains(lp, "version") || strings.Contains(lp, "ping"))
+				lowMat := oid == "oracle-exposure" && isLowMaterialitySurface(probeURL)
 				if lowMat {
 					reason += ";hints=low-materiality"
 					probeScore -= 5

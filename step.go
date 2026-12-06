@@ -10,8 +10,42 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+// errWireBudget marks a replay request that was refused because the remaining
+// run budget cannot pay for it. Oracles treat it as a normal replay failure.
+var errWireBudget = errors.New("request budget exhausted for this step")
+
+// wireBudget counts actual oracle HTTP requests and enforces a hard per-step
+// ceiling. A nil pointer means unlimited (manual mode).
+type wireBudget struct {
+	sent  atomic.Int64
+	limit int64 // negative means unlimited
+}
+
+func (w *wireBudget) trySend() bool {
+	if w == nil {
+		return true
+	}
+	for {
+		cur := w.sent.Load()
+		if w.limit >= 0 && cur >= w.limit {
+			return false
+		}
+		if w.sent.CompareAndSwap(cur, cur+1) {
+			return true
+		}
+	}
+}
+
+func (w *wireBudget) count() int {
+	if w == nil {
+		return 0
+	}
+	return int(w.sent.Load())
+}
 
 // RequestCost estimates how many HTTP requests a tool invocation will make.
 // Budget accounting uses this estimate before execution and reconciles with
@@ -75,6 +109,12 @@ type StepCandidate struct {
 	AllowStateChange bool              `json:"allowStateChange,omitempty"`
 	StandingToken    string            `json:"standingToken,omitempty"`
 	RequestCost      int               `json:"requestCost,omitempty"`
+	// Estimate is the reserved wire cost before the step runs: tool cost plus
+	// the oracle's declared ProbeCost. Actual requests are reconciled after.
+	Estimate int `json:"estimate,omitempty"`
+
+	// wire is the per-step oracle request counter/cap; runtime-only.
+	wire *wireBudget
 }
 
 // StepRecord is one append-only line in autopilot/steps.jsonl. A line is never
@@ -92,6 +132,7 @@ type StepRecord struct {
 	Evidence  []Evidence `json:"evidence,omitempty"`
 	ElapsedMS int64      `json:"elapsedMs"`
 	Reason    string     `json:"reason,omitempty"`
+	Estimate  int        `json:"estRequests,omitempty"`
 	Requests  int        `json:"requests,omitempty"`
 }
 
@@ -267,7 +308,7 @@ func (s *Server) step(task *Task, cand StepCandidate) (argv []string, result Too
 		oracleRes = OracleResult{Status: VerdictRejected}
 		s.appendStepRecord(StepRecord{
 			TaskID: taskID, Candidate: cand.ID, Signature: cand.Signature, Tool: cand.Tool,
-			Status: "blocked", Verdict: VerdictRejected, Reason: err.Error(),
+			Status: "blocked", Verdict: VerdictRejected, Reason: err.Error(), Estimate: cand.Estimate,
 		})
 		return
 	}
@@ -348,17 +389,14 @@ func (s *Server) step(task *Task, cand StepCandidate) (argv []string, result Too
 	if actualReqs <= 0 {
 		actualReqs = 1
 	}
-	// Oracle probe budget is accounted in the oracle result path; record the
-	// tool-side actual (estimate==actual unless tool reports). Oracle probes run
-	// through the rate-gated client.
-	oracleReqs := 0
-	if cand.OracleID != "" && runErr == nil {
-		oracleReqs = OracleProbeCost(cand.OracleID)
-	}
+	// Oracle probes run through the counted, rate-gated client. Use the number
+	// of requests actually sent, not the declared ProbeCost estimate.
+	oracleReqs := cand.wire.count()
 	s.appendStepRecord(StepRecord{
 		At: now(), RunID: cand.ID, TaskID: taskID, Candidate: cand.ID, Signature: cand.Signature,
 		Tool: cand.Tool, Argv: preparedArgs, Status: result.Status, Verdict: oracleRes.Status,
-		Evidence: evidence, ElapsedMS: elapsed.Milliseconds(), Reason: cand.Reason, Requests: actualReqs + oracleReqs,
+		Evidence: evidence, ElapsedMS: elapsed.Milliseconds(), Reason: cand.Reason,
+		Estimate: cand.Estimate, Requests: actualReqs + oracleReqs,
 	})
 	return
 }
@@ -378,12 +416,24 @@ func (s *Server) appendStepRecord(rec StepRecord) {
 }
 
 type rateGateRoundTripper struct {
-	base http.RoundTripper
-	rate *rateGate
-	rps  int
+	base  http.RoundTripper
+	rate  *rateGate
+	rps   int
+	wire  *wireBudget
+	scope *Scope
 }
 
 func (rt *rateGateRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	// The scope gate owns every replay decision, including redirects. Check it
+	// before counting a request so an out-of-scope hop never spends budget.
+	if rt.scope != nil {
+		if err := rt.scope.Check(req.URL); err != nil {
+			return nil, err
+		}
+	}
+	if rt.wire != nil && !rt.wire.trySend() {
+		return nil, errWireBudget
+	}
 	if rt.rate != nil {
 		rt.rate.wait(rt.rps)
 	}
@@ -394,8 +444,30 @@ func (rt *rateGateRoundTripper) RoundTrip(req *http.Request) (*http.Response, er
 	return base.RoundTrip(req)
 }
 
-func (s *Server) oracleHTTPClient(maxRPS int) *http.Client {
-	return &http.Client{Timeout: 10 * time.Second, Transport: &rateGateRoundTripper{base: http.DefaultTransport, rate: s.rate, rps: maxRPS}}
+func (s *Server) oracleHTTPClient(maxRPS int, wire *wireBudget, scope *Scope) *http.Client {
+	return &http.Client{Timeout: 10 * time.Second, Transport: &rateGateRoundTripper{base: http.DefaultTransport, rate: s.rate, rps: maxRPS, wire: wire, scope: scope}}
+}
+
+// scopeForCandidate resolves the narrowest allow-list that covers the
+// candidate: task scope when present, otherwise engagement scope.
+func (s *Server) scopeForCandidate(cand StepCandidate) *Scope {
+	rules := []string{}
+	s.store.View(func(st *State) {
+		if t := findTask(st, cand.TaskID); t != nil && len(t.Scope) > 0 {
+			rules = append(rules, t.Scope...)
+			return
+		}
+		rules = append(rules, st.Engagement.Scope...)
+	})
+	if len(rules) == 0 && strings.TrimSpace(cand.Surface) != "" {
+		if host := hostFromValue(cand.Surface); host != "" {
+			rules = []string{host}
+		}
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	return &Scope{AllowHosts: rules}
 }
 
 func surfaceFromTarget(raw string) *Surface {
@@ -426,6 +498,7 @@ func (s *Server) stepVerdict(cand StepCandidate, request, response, artifact str
 	if !ok {
 		return OracleResult{Status: VerdictInconclusive}, out
 	}
+	scope := s.scopeForCandidate(cand)
 	res := o.Verify(context.Background(), &Case{
 		Surface:          cand.Surface,
 		Request:          request,
@@ -433,7 +506,8 @@ func (s *Server) stepVerdict(cand StepCandidate, request, response, artifact str
 		Payload:          cand.Payload,
 		Baseline:         cand.Baseline,
 		SurfaceMap:       surfaceFromTarget(cand.Surface),
-		Client:           s.oracleHTTPClient(maxRPS),
+		Scope:            scope,
+		Client:           s.oracleHTTPClient(maxRPS, cand.wire, scope),
 		AllowStateChange: cand.AllowStateChange,
 	})
 	return res, append(res.Evidence, out...)

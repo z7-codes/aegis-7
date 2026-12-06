@@ -284,6 +284,44 @@ function renderDataGraphics() {
     }).join('');
     funnel.innerHTML = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="Findings funnel by materiality">${bars}</svg><div class="muted" style="margin-top:6px">${total} total findings</div>`;
   }
+
+  const heatmap = $('#findingsHeatmap');
+  if (heatmap) {
+    const sevRows = [['critical','var(--fail)'],['high','var(--fail)'],['medium','var(--signal)'],['low','var(--muted)'],['info','var(--muted)']];
+    const findings = S.findings || [];
+    const assetHost = a => String(a || '').replace(/^[a-z]+:\/\//i, '').split('/')[0] || 'unknown';
+    const cols = [...new Set(findings.map(f => assetHost(f.asset)))].slice(0, 5);
+    if (!findings.length || !cols.length) {
+      heatmap.innerHTML = '<div class="muted">No findings.</div>';
+    } else {
+      const counts = {};
+      let maxC = 1;
+      findings.forEach(f => {
+        const sev = String(f.materiality || f.severity || 'info').toLowerCase();
+        const c = counts[sev + '|' + assetHost(f.asset)] = (counts[sev + '|' + assetHost(f.asset)] || 0) + 1;
+        if (c > maxC) maxC = c;
+      });
+      const w = 520, h = 150, pad = 8, rowLabel = 58, cell = (w - pad * 2 - rowLabel) / cols.length, rowH = 24;
+      let g = '';
+      cols.forEach((c, i) => {
+        g += `<text x="${pad + rowLabel + i * cell + cell / 2}" y="${pad + 9}" text-anchor="middle" font-size="9" font-family="var(--mono)" fill="var(--muted)">${esc(short(c, 14))}</text>`;
+      });
+      sevRows.forEach(([sev, color], r) => {
+        const y = pad + 14 + r * rowH;
+        g += `<text x="${pad}" y="${y + 14}" font-size="10" font-family="var(--mono)" fill="var(--muted)">${sev}</text>`;
+        cols.forEach((c, i) => {
+          const v = counts[sev + '|' + c] || 0;
+          const x = pad + rowLabel + i * cell;
+          const fill = v ? color : 'transparent';
+          const op = v ? (0.12 + 0.55 * (v / maxC)).toFixed(2) : '0';
+          g += `<rect x="${x}" y="${y}" width="${cell - 3}" height="${rowH - 4}" fill="${fill}" fill-opacity="${op}" stroke="var(--rule)" stroke-width="1" rx="1"/>`;
+          if (v) g += `<text x="${x + (cell - 3) / 2}" y="${y + 14}" text-anchor="middle" font-size="10" font-family="var(--mono)" fill="var(--ink)">${v}</text>`;
+        });
+      });
+      heatmap.innerHTML = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Finding heatmap by severity and asset">${g}</svg>
+        <div class="heatmap-legend"><span><span class="swatch" style="background:var(--signal)"></span>1 finding</span><span><span class="swatch" style="background:var(--fail)"></span>critical / high</span><span>${findings.length} findings across ${cols.length} assets</span></div>`;
+    }
+  }
 }
 
 /* ---------------- GRAPH ---------------- */

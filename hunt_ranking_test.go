@@ -221,6 +221,47 @@ func TestHuntExhaustionPenaltyDemotesSurface(t *testing.T) {
 	}
 }
 
+func TestHuntStatusDemotionStopsAtObjectRoutes(t *testing.T) {
+	hasHint := func(hints []string, want string) bool {
+		for _, h := range hints {
+			if h == want {
+				return true
+			}
+		}
+		return false
+	}
+	status := &huntSurface{Value: "https://lab.example.test/status", URL: "https://lab.example.test/status", Text: "https://lab.example.test/status"}
+	bonus, hints := huntSurfaceHints(status)
+	if !hasHint(hints, "reference-data") || bonus >= 0 {
+		t.Fatalf("/status must be demoted as reference data: bonus=%d hints=%v", bonus, hints)
+	}
+
+	orders := &huntSurface{Value: "https://lab.example.test/api/status/orders", URL: "https://lab.example.test/api/status/orders", Text: "https://lab.example.test/api/status/orders"}
+	orderBonus, orderHints := huntSurfaceHints(orders)
+	if hasHint(orderHints, "reference-data") {
+		t.Fatalf("/api/status/orders is an object route and must not be demoted: bonus=%d hints=%v", orderBonus, orderHints)
+	}
+	if orderBonus < 0 {
+		t.Fatalf("/api/status/orders must not receive a negative reference-data penalty: %d %v", orderBonus, orderHints)
+	}
+
+	cases := []struct {
+		url  string
+		want bool
+	}{
+		{"https://lab.example.test/status", true},
+		{"https://lab.example.test/api/v1/health", true},
+		{"https://lab.example.test/status?verbose=1", true},
+		{"https://lab.example.test/api/status/orders", false},
+		{"https://lab.example.test/api/v1/orders/status", true},
+	}
+	for _, c := range cases {
+		if got := isLowMaterialitySurface(c.url); got != c.want {
+			t.Errorf("isLowMaterialitySurface(%q) = %v, want %v", c.url, got, c.want)
+		}
+	}
+}
+
 func TestHuntExhaustionRequiresAllSixLenses(t *testing.T) {
 	st, task := huntTestState(t, "lab.example.test", nil)
 	target := "https://lab.example.test/api/v1/orders"

@@ -1714,7 +1714,9 @@ func (s *Server) bolaCheck(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	method := strings.ToUpper(strings.TrimSpace(in.Method))
-	if method == "" { method = "GET" }
+	if method == "" {
+		method = "GET"
+	}
 	rawURL := strings.TrimSpace(in.URL)
 	if rawURL == "" {
 		apiError(w, 400, "url required")
@@ -1724,8 +1726,12 @@ func (s *Server) bolaCheck(w http.ResponseWriter, r *http.Request) {
 	if primary == "" || secondary == "" {
 		s.store.View(func(st *State) {
 			if st.Identities != nil {
-				if primary == "" { primary = st.Identities.Primary }
-				if secondary == "" { secondary = st.Identities.Secondary }
+				if primary == "" {
+					primary = st.Identities.Primary
+				}
+				if secondary == "" {
+					secondary = st.Identities.Secondary
+				}
 			}
 		})
 	}
@@ -1778,8 +1784,12 @@ func (s *Server) bolaHarvestIDs(w http.ResponseWriter, r *http.Request) {
 	var entries []*TrafficEntry
 	s.store.View(func(st *State) {
 		for _, e := range st.Traffic {
-			if e == nil { continue }
-			if taskID != "" && e.TaskID != taskID { continue }
+			if e == nil {
+				continue
+			}
+			if taskID != "" && e.TaskID != taskID {
+				continue
+			}
 			entries = append(entries, e)
 		}
 	})

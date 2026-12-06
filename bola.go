@@ -183,7 +183,7 @@ func (s *Server) replayAsIdentity(ctx context.Context, method, rawURL, body, ide
 	}
 
 	// use rate-gated client
-	client := s.oracleHTTPClient(s.storeSnapshotMaxRPS())
+	client := s.oracleHTTPClient(s.storeSnapshotMaxRPS(), nil, nil)
 	resp, err := client.Do(req)
 	if err != nil {
 		return CapturedResponse{}, err

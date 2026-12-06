@@ -3,11 +3,13 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -65,6 +67,120 @@ func TestAutopilotStopsOnBudget(t *testing.T) {
 	}
 	if hits.Load() > 3 {
 		t.Fatalf("too many hits: %d", hits.Load())
+	}
+}
+
+func TestAutopilotBudgetMatchesWire(t *testing.T) {
+	var hits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprintf(w, "<html><body>search results for %s</body></html>", r.URL.RawQuery)
+	}))
+	defer ts.Close()
+
+	srv := newAutopilotTestServer(t)
+	_ = srv.store.Update(func(st *State) error {
+		st.Engagement.Constraints = Constraints{NoCrawl: true, NoNuclei: true, NoDirBrute: true}
+		return nil
+	})
+	_, err := srv.startAutopilot(AutopilotConfig{
+		Target: ts.URL + "/search?q=test", Scope: []string{strings.TrimPrefix(ts.URL, "http://")},
+		Budget: 20, MaxMinutes: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := waitAutopilotDone(t, srv)
+	wire := int(hits.Load())
+	if wire < 2 {
+		t.Fatalf("expected replay requests to reach the target, got %d", wire)
+	}
+	diff := run.RequestsUsed - wire
+	if diff < 0 {
+		diff = -diff
+	}
+	tolerance := int(math.Ceil(float64(wire) * 0.10))
+	if tolerance < 1 {
+		tolerance = 1
+	}
+	if diff > tolerance {
+		t.Fatalf("budget accuracy outside 10%%: reported=%d wire=%d diff=%d tolerance=%d", run.RequestsUsed, wire, diff, tolerance)
+	}
+	if run.RequestsUsed > 20 {
+		t.Fatalf("reported requests exceeded budget: %+v", run)
+	}
+	if wire > 20 {
+		t.Fatalf("wire requests exceeded budget: %d", wire)
+	}
+}
+
+func TestAutopilotNoCrawlNoNucleiSteps(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "<html><body>ok %s</body></html>", r.URL.RawQuery)
+	}))
+	defer ts.Close()
+	srv := newAutopilotTestServer(t)
+	_ = srv.store.Update(func(st *State) error {
+		st.Engagement.Constraints = Constraints{NoCrawl: true, NoNuclei: true, NoDirBrute: true}
+		return nil
+	})
+	_, err := srv.startAutopilot(AutopilotConfig{Target: ts.URL + "/search?q=test", Scope: []string{strings.TrimPrefix(ts.URL, "http://")}, Budget: 20, MaxMinutes: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = waitAutopilotDone(t, srv)
+
+	path := filepath.Join(filepath.Dir(srv.store.path), "autopilot", "steps.jsonl")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("missing step log: %v", err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var rec StepRecord
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatal(err)
+		}
+		for _, banned := range []string{"nuclei", "katana", "ffuf"} {
+			if strings.Contains(strings.ToLower(rec.Tool), banned) {
+				t.Fatalf("constraint emitted %s step: %+v", banned, rec)
+			}
+		}
+	}
+}
+
+func TestOracleHTTPClientRateGatesOneRPS(t *testing.T) {
+	var mu sync.Mutex
+	var at []time.Time
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		at = append(at, time.Now())
+		mu.Unlock()
+		fmt.Fprintln(w, "ok")
+	}))
+	defer ts.Close()
+
+	srv := newAutopilotTestServer(t)
+	client := srv.oracleHTTPClient(1, nil, nil)
+	for i := 0; i < 3; i++ {
+		resp, err := client.Get(ts.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(at) < 3 {
+		t.Fatalf("expected 3 requests, got %d", len(at))
+	}
+	for i := 1; i < len(at); i++ {
+		if gap := at[i].Sub(at[i-1]); gap < 900*time.Millisecond {
+			t.Fatalf("request %d spacing %s < 900ms at 1 rps", i, gap)
+		}
 	}
 }
 

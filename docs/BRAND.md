@@ -47,6 +47,22 @@ Amber is the only accent. It never fills large areas. Crimson is never decorativ
 
 Theme follows `localStorage` (`aegis-theme`) when set; otherwise `prefers-color-scheme`.
 
+## Contrast
+
+Measured WCAG 2.1 ratios for text on the light field/surface and dark bg/surface.
+Every pair below meets AA for normal text (>= 4.5:1).
+
+| Pair | Light | Dark |
+| --- | --- | --- |
+| ink on field/surface | 18.39 / 19.05 | 16.01 / 14.66 |
+| muted on field/surface | 5.66 / 5.86 | 8.31 / 7.61 |
+| signal on field/surface | 4.53 / 4.70 | 9.02 / 8.27 |
+| live on field/surface | 5.87 / 6.08 | 6.00 / 5.50 |
+| pass on field/surface | 4.86 / 5.04 | 10.24 / 9.38 |
+| fail on field/surface | 5.49 / 5.69 | 6.41 / 5.87 |
+
+Primary button: surface on ink (light) 19.05; anchor `#111` on signal (dark) 8.76.
+
 ## Type
 
 Display: geometric grotesque 700, tracking `-0.02em`, sentence case for headings

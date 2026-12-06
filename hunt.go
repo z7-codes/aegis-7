@@ -159,7 +159,7 @@ var huntHintRules = []huntHintRule{
 	{"object-id", 10, regexp.MustCompile(`(?i)(?:^|[^a-z])(user[_-]?id|account[_-]?id|tenant[_-]?id|userId|accountId|tenantId|uuid|profile|invoice|order|booking|ticket|document|resource|object)(?:[^a-z]|$)|/id/|[?&]id=|\{id\}`)},
 	{"privileged-surface", 10, regexp.MustCompile(`(?i)(?:^|[^a-z])(admin|internal|manage|config|configuration|settings|debug|actuator|swagger|openapi|graphiql|staff)(?:[^a-z]|$)`)},
 	{"schema/introspection", 8, regexp.MustCompile(`(?i)(?:^|[^a-z])(graphql|__schema|introspection)(?:[^a-z]|$)|swagger\.json|openapi\.json`)},
-	{"reference-data", -6, regexp.MustCompile(`(?i)(?:^|[^a-z])(countries|country|health|version|changelog|favicon|robots|sitemap)(?:[^a-z]|$)|(?i)\.(css|png|jpg|jpeg|gif|svg|woff2?|ico)(?:$|[^a-z])`)},
+	{"reference-data", -6, regexp.MustCompile(`(?i)(?:^|[^a-z])(countries|country|health|version|changelog|favicon|robots|sitemap)(?:[^a-z]|$)|(?:^|/)status/?(?:$|[?#])|\.(css|png|jpg|jpeg|gif|svg|woff2?|ico)(?:$|[^a-z])`)},
 	{"state-change/bulk-risk", -12, regexp.MustCompile(`(?i)(?:^|[^a-z])(expire|logout|delete|remove|reset|revoke|refresh|update|create|submit|action|execute|upload|backup|export|download)(?:[^a-z]|$)`)},
 }
 

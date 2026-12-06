@@ -43,11 +43,11 @@ func validEngagementMode(v string) bool {
 }
 
 type Constraints struct {
-	MaxRPS          int  `json:"maxRps"`
-	NoCrawl         bool `json:"noCrawl"`
-	NoNuclei        bool `json:"noNuclei"`
-	NoDirBrute      bool `json:"noDirBrute"`
-	RequestBudget   int  `json:"requestBudget"`
+	MaxRPS           int  `json:"maxRps"`
+	NoCrawl          bool `json:"noCrawl"`
+	NoNuclei         bool `json:"noNuclei"`
+	NoDirBrute       bool `json:"noDirBrute"`
+	RequestBudget    int  `json:"requestBudget"`
 	AllowStateChange bool `json:"allowStateChange"`
 }
 

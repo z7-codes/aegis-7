@@ -251,6 +251,29 @@ func huntExhaustionRanking(st *State, taskID, surface string) (int, []string) {
 // a ranking signal only. A validator candidate never authorizes a request and
 // never changes a finding's validatedBy state; it simply keeps evidence-backed
 // surfaces ahead of unvalidated noise in the advisor's shortlist.
+// isLowMaterialitySurface reports whether the final path segment is a
+// reference endpoint such as /status or /health. A deeper object route like
+// /api/status/orders is not reference data and keeps its ranking.
+func isLowMaterialitySurface(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u == nil {
+		return false
+	}
+	path := strings.TrimRight(u.Path, "/")
+	if path == "" {
+		return false
+	}
+	last := path
+	if i := strings.LastIndex(path, "/"); i >= 0 {
+		last = path[i+1:]
+	}
+	switch strings.ToLower(last) {
+	case "health", "healthz", "health_check", "status", "version", "ping":
+		return true
+	}
+	return false
+}
+
 func huntValidationRanking(surface *huntSurface) (int, []string) {
 	if surface == nil || len(surface.ValidatorRules) == 0 {
 		return 0, nil
