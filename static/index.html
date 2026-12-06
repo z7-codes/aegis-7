@@ -11,10 +11,7 @@
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-mark" aria-label="AEGIS-7 mark">
-        <svg viewBox="0 0 64 72" fill="none" role="img" aria-label="AEGIS-7">
-          <path d="M32 3 59 11v24c0 15-12 27-27 34C17 62 5 50 5 35V11L32 3Z" stroke="#A96300" stroke-width="4" stroke-linejoin="miter"/>
-          <path d="M22 22h22l-13 27" stroke="#A96300" stroke-width="4" stroke-linejoin="miter" stroke-linecap="square"/>
-        </svg>
+        <img src="/favicon.svg" width="26" height="26" alt="AEGIS-7">
       </div>
       <div>
         <div class="brand-name" id="brandName">AEGIS-7</div>
@@ -68,6 +65,8 @@
         <button class="btn primary" id="newTaskBtn">+ New task</button>
       </div>
     </header>
+
+    <div class="content" id="content">
     <div class="status-strip" id="statusStrip">
       <span class="kv"><span class="dot" id="stripDot"></span><b id="stripMode">manual</b></span>
       <span class="kv">Budget <b id="stripBudget">—</b></span>
@@ -76,7 +75,6 @@
       <span class="kv">Constraints <b id="stripConstraints">—</b></span>
     </div>
 
-    <div class="content" id="content">
       <!-- OVERVIEW -->
       <section class="view active" data-view="overview">
         <div class="stats" id="stats"></div>

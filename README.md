@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo/mark.svg" width="72" alt="">
+  <img src="assets/logo/favicon.svg" width="72" alt="AEGIS-7">
 </p>
 
 <h1 align="center">AEGIS-7</h1>
@@ -244,5 +244,5 @@ MIT — see [`LICENSE`](LICENSE).
 ---
 
 <p align="center">
-  <img src="assets/logo/mark.svg" width="16" alt=""> &nbsp;<sub><strong>AEGIS-7</strong> · Built for Z7 · MIT</sub>
+  <img src="assets/logo/favicon.svg" width="16" alt="AEGIS-7"> &nbsp;<sub><strong>AEGIS-7</strong> · Built for Z7 · MIT</sub>
 </p>

@@ -60,7 +60,7 @@ main{flex:1;display:flex;flex-direction:column;min-width:0;background:var(--bg)}
 .footer{border-top:1px solid var(--rule);padding:9px 26px;color:var(--muted);font:11px var(--mono);background:var(--panel-bg)}
 
 /* sticky budget/constraints bar */
-.status-strip{display:flex;gap:14px;align-items:center;padding:8px 26px;border-bottom:1px solid var(--rule);background:var(--panel-bg);font:11px var(--mono);color:var(--muted);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+.status-strip{display:flex;gap:14px;align-items:center;padding:8px 26px;margin:-22px -26px 16px -26px;border-bottom:1px solid var(--rule);background:var(--panel-bg);font:11px var(--mono);color:var(--muted);position:sticky;top:0;z-index:5;flex-wrap:wrap}
 .status-strip .kv{display:flex;gap:6px;align-items:center}
 .status-strip .kv b{color:var(--ink);font-weight:600}
 .status-strip .dot{width:6px;height:6px;border-radius:50%;background:var(--muted);display:inline-block}
@@ -234,7 +234,7 @@ body.dense .stat{padding:10px}
 body.dense .stat .value{font-size:20px;margin-top:4px}
 body.dense .panel-head{padding:9px 12px}
 body.dense .detail-head{padding:12px}
-body.dense .detail-body,.body.dense .tab-body{padding:10px 12px}
+body.dense .detail-body, body.dense .tab-body{padding:10px 12px}
 body.dense .content{padding:14px 18px}
 body.dense .nav-item{padding:7px 10px}
 
