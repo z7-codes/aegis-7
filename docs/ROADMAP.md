@@ -48,12 +48,12 @@ AEGIS-7 does **not** compete by promising unauthorized autonomy. It competes by 
 - [x] Scope gate inside replay transport (including redirects).
 - [x] BOLA verified only on foreign-owner evidence.
 - [x] Deterministic race/bench/oracle tests (`-race` twice).
-- [ ] CI gate: `go test ./... -race -count=1` + `node --check` + `go vet`.
+- [x] CI gate: Go formatting, vet, uncached race tests, build, JavaScript syntax, and playbook schema.
 - [ ] Fuzz/property tests for scope parser, URL normalizer, argv builder.
 - [ ] Signed run manifest (inputs, tool versions, scope hash, timestamps).
 
 ### P1 — Operator workflow (next)
-- [ ] `aegis doctor` (tool detection, state/vault health, config warnings).
+- [x] `aegis-7 doctor` and `GET /api/doctor` (tool detection, state/vault health, config warnings).
 - [ ] Evidence pack export: JSON + markdown + request/response artifacts per finding.
 - [ ] SARIF / JSONL / DefectDojo-compatible export.
 - [ ] Session snapshot import/export (redacted).

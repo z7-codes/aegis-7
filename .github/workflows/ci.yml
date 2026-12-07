@@ -8,10 +8,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: "1.22" }
+        with: { go-version-file: "go.mod" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
       - run: gofmt -l . | tee /tmp/fmt && test ! -s /tmp/fmt
       - run: go vet ./...
-      - run: go test ./... -race
+      - run: go test ./... -race -count=1
       - run: go build ./...
+      - name: JavaScript syntax
+        run: |
+          node --check static/app.js
+          node --check static/vendor/motion.js
+          node --check extension/devtools.js
+          node --check extension/panel.js
+          node --check extension/popup.js
       - name: Playbook schema
         run: go test ./... -run TestDefaultHuntPlaybooks -v
