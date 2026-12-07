@@ -780,6 +780,7 @@ function renderFindings() {
       <button class="btn small" id="fReady">Mark ready</button>
       <button class="btn small" id="fEdit">Edit</button>
       <button class="btn small primary" id="fReport">Generate report</button>
+      <button class="btn small" id="fExport" title="Download the finding and its linked evidence as JSON">Export evidence</button>
       <button class="btn small" id="fLink">Link traffic evidence</button>
       <button class="btn small" id="fReplay">Copy replay</button>
     </div></div>
@@ -793,6 +794,7 @@ function renderFindings() {
   $('#fReady').onclick = async () => { try { await api('/api/findings/'+f.id,'PATCH',{status:'ready'}); toast('Marked ready'); load(); } catch(e){toast(e.message,true);} };
   $('#fEdit').onclick = () => findingModal(f);
   $('#fReport').onclick = () => reportModal(f.id);
+  $('#fExport').onclick = () => exportFindingEvidence(f.id);
   $('#fLink').onclick = () => linkTrafficModal(f);
   const replayBtn = $('#fReplay');
   if (replayBtn) replayBtn.onclick = async () => {
@@ -840,6 +842,43 @@ async function reportModal(id) {
       a.download = 'aegis7-report-'+id+'.md'; a.click(); URL.revokeObjectURL(a.href);
     };
   } catch(e){ toast(e.message,true); }
+}
+
+async function exportFindingEvidence(id) {
+  try {
+    const pack = await api('/api/findings/' + encodeURIComponent(id) + '/export');
+    const blob = new Blob([JSON.stringify(pack, null, 2)], {type:'application/json'});
+    const objectURL = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const safeID = String(id).replace(/[^A-Za-z0-9._-]/g, '_') || 'finding';
+    link.href = objectURL;
+    link.download = `aegis7-evidence-${safeID}.json`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+    toast('Evidence pack downloaded');
+  } catch(e) {
+    toast('Evidence export failed: ' + e.message, true);
+  }
+}
+
+async function exportFindingsSARIF() {
+  try {
+    const report = await api('/api/findings/export/sarif');
+    const blob = new Blob([JSON.stringify(report, null, 2)], {type:'application/sarif+json'});
+    const objectURL = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = objectURL;
+    link.download = 'aegis7-findings.sarif.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+    toast('SARIF export downloaded');
+  } catch(e) {
+    toast('SARIF export failed: ' + e.message, true);
+  }
 }
 
 function linkTrafficModal(f) {
@@ -945,6 +984,7 @@ $('#newTaskBtn').onclick = () => {
   };
 };
 $('#newFindingBtn').onclick = () => findingModal(null);
+$('#exportSarifBtn').onclick = exportFindingsSARIF;
 $('#newAgentBtn').onclick = () => agentModal(null);
 $('#engSave').onclick = async () => {
   const body = {

@@ -54,8 +54,9 @@ AEGIS-7 does **not** compete by promising unauthorized autonomy. It competes by 
 
 ### P1 — Operator workflow (next)
 - [x] `aegis-7 doctor` and `GET /api/doctor` (tool detection, state/vault health, config warnings).
-- [ ] Evidence pack export: JSON + markdown + request/response artifacts per finding.
-- [ ] SARIF / JSONL / DefectDojo-compatible export.
+- [x] Evidence pack export: downloadable JSON with finding, linked task, bounded traffic, and Markdown report.
+- [x] SARIF 2.1.0 findings export.
+- [ ] JSONL / DefectDojo-compatible export.
 - [ ] Session snapshot import/export (redacted).
 - [ ] Finding timeline: every claim links to artifact IDs.
 - [ ] Replay-from-finding UI (one click, shows argv/request diff).

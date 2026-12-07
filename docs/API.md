@@ -103,8 +103,15 @@ approval gate are unchanged.
 ## Findings and reports
 
 `POST /api/findings` · `PATCH /api/findings/{id}` ·
-`GET /api/findings/{id}/export` ·
+`GET /api/findings/{id}/export` · `GET /api/findings/export/sarif` ·
 `POST /api/reports/generate` · `GET /api/reports/{id}`
+
+The finding export returns a JSON evidence pack with the finding, its linked
+task, up to 50 task-linked traffic entries, the generated Markdown report,
+version, and export timestamp. Review the bundle before sharing it externally.
+The SARIF endpoint exports findings in SARIF 2.1.0 format for CI and code
+scanning integrations. Validation state, scope notes, and remediation are
+preserved as result properties; no scan is initiated by the export.
 
 ## Agents and LLM config
 

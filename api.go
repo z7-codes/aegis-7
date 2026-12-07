@@ -131,6 +131,7 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) *Server {
 
 	mux.HandleFunc("POST /api/findings", srv.createFinding)
 	mux.HandleFunc("PATCH /api/findings/{id}", srv.patchFinding)
+	mux.HandleFunc("GET /api/findings/export/sarif", srv.exportFindingsSARIF)
 	mux.HandleFunc("GET /api/findings/{id}/export", srv.exportFinding)
 	mux.HandleFunc("POST /api/reports/generate", srv.generateFindingReport)
 	mux.HandleFunc("GET /api/reports/{id}", srv.getReport)
@@ -1588,6 +1589,22 @@ func (s *Server) exportFinding(w http.ResponseWriter, r *http.Request) {
 		"traffic":        traffic,
 		"reportMarkdown": report,
 	})
+}
+
+func (s *Server) exportFindingsSARIF(w http.ResponseWriter, r *http.Request) {
+	s.store.mu.RLock()
+	st := s.store.data
+	findings := make([]Finding, 0, len(st.Findings))
+	for _, finding := range st.Findings {
+		if finding != nil {
+			findings = append(findings, *finding)
+		}
+	}
+	brand := st.Meta.Brand
+	s.store.mu.RUnlock()
+
+	w.Header().Set("Content-Disposition", `attachment; filename="aegis7-findings.sarif.json"`)
+	writeJSON(w, http.StatusOK, buildSARIF(findings, versionValue(brand)))
 }
 
 func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {
