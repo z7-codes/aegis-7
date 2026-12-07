@@ -47,6 +47,7 @@ git clone https://github.com/z7-codes/aegis-7.git
 cd aegis-7
 chmod +x install.sh
 ./install.sh                       # builds to ~/.local/bin/aegis-7
+~/.local/bin/aegis-7 doctor        # local health check (tools/state/vault)
 ~/.local/bin/aegis-7 -addr 127.0.0.1:8787
 ```
 
@@ -107,14 +108,14 @@ Full detail: [`docs/THREAT-MODEL.md`](docs/THREAT-MODEL.md) and
   when reverted, so the root cause is unconfirmed. The larger bound is a ceiling,
   not a proven fix; XSS-class verdicts obtained while that question is open stay
   provisional.
-- **Branch state.** `m3` is ahead of `main` and is not merged. The merge is a
-  release decision requiring operator sign-off. Benchmark results and the caveats
-  here describe `m3`, not the default branch.
 - **IPv6 host notation.** Bracketed IPv6 literals with an optional port (for
   example `[2001:db8::1]:8080`) are normalized correctly. A bare, unbracketed
   IPv6 address used as an exact scope or exclusion rule is still split at the
   first colon; write it in bracketed form or as a CIDR rule such as
   `2001:db8::1/128`.
+- **Benchmark provenance.** Public numbers in `docs/COMPETITIVE.md` / `docs/M3-RESULTS.md`
+  are labeled self-graded vs external and are tied to pinned local labs. No
+  competitor head-to-head claim is made without same-target, same-budget evidence.
 
 ## Tools registry
 
@@ -230,7 +231,8 @@ else, use an authenticated reverse proxy or an SSH tunnel. Never commit
 [API](docs/API.md) ·
 [Playbooks](docs/PLAYBOOKS.md) ·
 [Brand](docs/BRAND.md) ·
-[Decisions](docs/DECISIONS.md)
+[Decisions](docs/DECISIONS.md) ·
+[Roadmap](docs/ROADMAP.md)
 
 ## Contributing
 

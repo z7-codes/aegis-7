@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -79,7 +80,7 @@ func staticHandler() http.Handler {
 
 func isM1Command(s string) bool {
 	switch s {
-	case "run", "resume", "stop", "status", "bench", "collab", "convergence", "combo", "autopilot":
+	case "run", "resume", "stop", "status", "bench", "collab", "convergence", "combo", "autopilot", "doctor", "version":
 		return true
 	default:
 		return false
@@ -131,11 +132,104 @@ func printRunStatus(r *Run) error {
 	return nil
 }
 
+func versionValue(brand Brand) string {
+	v := version
+	if v == "dev" && brand.Version != "" {
+		v = brand.Version
+	}
+	return v
+}
+
+func doctorReport(dataPath string) map[string]any {
+	brand := loadBrand()
+	report := map[string]any{
+		"ok":      true,
+		"name":    brand.Name,
+		"version": versionValue(brand),
+		"checks":  []map[string]any{},
+	}
+	checks := []map[string]any{}
+	add := func(name string, ok bool, detail string) {
+		checks = append(checks, map[string]any{"name": name, "ok": ok, "detail": detail})
+		if !ok {
+			report["ok"] = false
+		}
+	}
+	add("go_runtime", true, runtime.Version())
+	add("platform", true, runtime.GOOS+"/"+runtime.GOARCH)
+	if abs, err := filepath.Abs(dataPath); err == nil {
+		add("state_path", true, abs)
+	} else {
+		add("state_path", false, err.Error())
+	}
+	if err := os.MkdirAll(filepath.Dir(dataPath), 0o700); err != nil {
+		add("state_dir_writable", false, err.Error())
+	} else {
+		add("state_dir_writable", true, filepath.Dir(dataPath))
+	}
+	if st, err := os.Stat(dataPath); err == nil {
+		add("state_file", true, fmt.Sprintf("%d bytes", st.Size()))
+	} else if os.IsNotExist(err) {
+		add("state_file", true, "not created yet (will be created on start)")
+	} else {
+		add("state_file", false, err.Error())
+	}
+	authPath := strings.TrimSuffix(dataPath, filepath.Ext(dataPath)) + ".auth.json"
+	if st, err := os.Stat(authPath); err == nil {
+		mode := st.Mode().Perm()
+		add("vault_file", mode&0o077 == 0, fmt.Sprintf("%s mode=%04o", authPath, mode))
+	} else if os.IsNotExist(err) {
+		add("vault_file", true, "not created yet")
+	} else {
+		add("vault_file", false, err.Error())
+	}
+	tools := defaultTools()
+	found := detectTools(tools)
+	add("tools_detected", true, fmt.Sprintf("%d/%d", found, len(tools)))
+	report["checks"] = checks
+	report["toolsDetected"] = found
+	report["toolsTotal"] = len(tools)
+	return report
+}
+
 func runCLI(args []string) int {
 	if len(args) == 0 {
-		return cliError("missing subcommand (run|resume|stop|status|bench|collab|convergence|combo)")
+		return cliError("missing subcommand (run|resume|stop|status|bench|collab|convergence|combo|doctor|version)")
 	}
 	cmd := args[0]
+	if cmd == "version" {
+		brand := loadBrand()
+		fmt.Printf("%s %s\n", brand.Name, versionValue(brand))
+		return 0
+	}
+	if cmd == "doctor" {
+		fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+		fs.SetOutput(os.Stderr)
+		dataPath := fs.String("data", "data/state.json", "state file path")
+		jsonOut := fs.Bool("json", false, "emit JSON")
+		if err := fs.Parse(args[1:]); err != nil {
+			return 2
+		}
+		rep := doctorReport(*dataPath)
+		if *jsonOut {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(rep)
+		} else {
+			fmt.Printf("%s %s doctor\n", rep["name"], rep["version"])
+			for _, c := range rep["checks"].([]map[string]any) {
+				mark := "PASS"
+				if !c["ok"].(bool) {
+					mark = "FAIL"
+				}
+				fmt.Printf("[%s] %-18s %s\n", mark, c["name"], c["detail"])
+			}
+		}
+		if rep["ok"].(bool) {
+			return 0
+		}
+		return 1
+	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -56,7 +57,13 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) *Server {
 	_ = srv
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "AEGIS-7", "footer": "Built for Z7"})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "AEGIS-7", "version": versionValue(loadBrand()), "footer": "Built for Z7"})
+	})
+	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"name": "AEGIS-7", "version": versionValue(loadBrand()), "go": runtime.Version(), "platform": runtime.GOOS + "/" + runtime.GOARCH})
+	})
+	mux.HandleFunc("GET /api/doctor", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, doctorReport(s.path))
 	})
 	mux.HandleFunc("GET /api/convergence", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, buildConvergenceReport(""))
@@ -124,6 +131,7 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) *Server {
 
 	mux.HandleFunc("POST /api/findings", srv.createFinding)
 	mux.HandleFunc("PATCH /api/findings/{id}", srv.patchFinding)
+	mux.HandleFunc("GET /api/findings/{id}/export", srv.exportFinding)
 	mux.HandleFunc("POST /api/reports/generate", srv.generateFindingReport)
 	mux.HandleFunc("GET /api/reports/{id}", srv.getReport)
 
@@ -1535,6 +1543,51 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	_, _ = io.WriteString(w, generateReport(s.store.data.Meta.Brand, f, f.DuplicateLocal))
+}
+
+func (s *Server) exportFinding(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	s.store.mu.RLock()
+	st := s.store.data
+	f := findFinding(st, id)
+	if f == nil {
+		s.store.mu.RUnlock()
+		apiError(w, 404, "finding not found")
+		return
+	}
+	// Collect linked evidence (traffic + task) without leaking secrets.
+	var task *Task
+	for _, t := range st.Tasks {
+		if t != nil && t.ID == f.TaskID {
+			task = t
+			break
+		}
+	}
+	traffic := []*TrafficEntry{}
+	for _, e := range st.Traffic {
+		if e == nil {
+			continue
+		}
+		if f.TaskID != "" && e.TaskID == f.TaskID {
+			traffic = append(traffic, e)
+		}
+	}
+	// Keep export bounded.
+	if len(traffic) > 50 {
+		traffic = traffic[len(traffic)-50:]
+	}
+	brand := st.Meta.Brand
+	report := generateReport(brand, f, f.DuplicateLocal)
+	s.store.mu.RUnlock()
+
+	writeJSON(w, 200, map[string]any{
+		"exportedAt":     now(),
+		"version":        versionValue(brand),
+		"finding":        f,
+		"task":           task,
+		"traffic":        traffic,
+		"reportMarkdown": report,
+	})
 }
 
 func (s *Server) listAgents(w http.ResponseWriter, r *http.Request) {

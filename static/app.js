@@ -107,10 +107,15 @@ function setView(v) {
   motionIn($('.view.active'), 10);
 }
 
+async function loadVersion() {
+  try { const v = await api('/api/version'); if (S) S._version = v.version || ''; } catch {}
+}
+
 async function load() {
   try {
     S = await api('/api/state');
     S.approvals = (S.tasks || []).flatMap(t => (t.approvals || []).map(a => ({...a, taskTitle: t.title})));
+    await loadVersion();
     render();
     $('#health').textContent = '● ONLINE';
   } catch (e) {
@@ -121,11 +126,12 @@ async function load() {
 
 function brandSetup() {
   const b = S.meta?.brand || {};
+  const ver = S._version ? ` ${S._version}` : '';
   document.title = `${b.name || 'AEGIS-7'} · Operator Console`;
   $('#brandName').textContent = b.name || 'AEGIS-7';
   $('#brandTag').textContent = b.footer || 'Built for Z7';
   $('#footerMini').textContent = b.footer || 'Built for Z7';
-  $('#footer').textContent = `${b.footer || 'Built for Z7'} · ${b.name || 'AEGIS-7'} · Authorized use only`;
+  $('#footer').textContent = `${b.footer || 'Built for Z7'} · ${b.name || 'AEGIS-7'}${ver} · Authorized use only`;
 }
 
 function render() {
