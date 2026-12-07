@@ -184,11 +184,22 @@ func doctorReport(dataPath string) map[string]any {
 		add("vault_file", false, err.Error())
 	}
 	tools := defaultTools()
-	found := detectTools(tools)
-	add("tools_detected", true, fmt.Sprintf("%d/%d", found, len(tools)))
+	classes := classifyTools(tools)
+	found := len(tools) - classes.Missing
+	add("tools_detected", classes.Missing == 0, fmt.Sprintf("%d/%d", found, len(tools)))
+	add("tools_native", true, fmt.Sprintf("%d", classes.Native))
+	add("tools_shim", true, fmt.Sprintf("%d", classes.Shim))
+	add("tools_missing", classes.Missing == 0, fmt.Sprintf("%d", classes.Missing))
 	report["checks"] = checks
 	report["toolsDetected"] = found
 	report["toolsTotal"] = len(tools)
+	report["toolsNative"] = classes.Native
+	report["toolsShim"] = classes.Shim
+	report["toolsMissing"] = classes.Missing
+	report["binariesNative"] = classes.BinariesNative
+	report["binariesShim"] = classes.BinariesShim
+	report["binariesMissing"] = classes.BinariesMissing
+	report["tools"] = classes.Tools
 	return report
 }
 
@@ -207,6 +218,7 @@ func runCLI(args []string) int {
 		fs.SetOutput(os.Stderr)
 		dataPath := fs.String("data", "data/state.json", "state file path")
 		jsonOut := fs.Bool("json", false, "emit JSON")
+		listTools := fs.Bool("tools", false, "list every tool classification")
 		if err := fs.Parse(args[1:]); err != nil {
 			return 2
 		}
@@ -223,6 +235,36 @@ func runCLI(args []string) int {
 					mark = "FAIL"
 				}
 				fmt.Printf("[%s] %-18s %s\n", mark, c["name"], c["detail"])
+			}
+			fmt.Printf("\nclassification: native=%d shim=%d missing=%d (by adapter)\n", rep["toolsNative"], rep["toolsShim"], rep["toolsMissing"])
+			fmt.Printf("unique binaries: native=%d shim=%d missing=%d\n", rep["binariesNative"], rep["binariesShim"], rep["binariesMissing"])
+			tools, _ := rep["tools"].([]toolClass)
+			var shims, missing []toolClass
+			for _, t := range tools {
+				switch t.Kind {
+				case "shim":
+					shims = append(shims, t)
+				case "missing":
+					missing = append(missing, t)
+				}
+			}
+			if len(shims) > 0 {
+				fmt.Printf("\nshims (%d):\n", len(shims))
+				for _, t := range shims {
+					fmt.Printf("  %-28s %-12s %s\n", t.Name, t.Binary, t.Reason)
+				}
+			}
+			if len(missing) > 0 {
+				fmt.Printf("\nmissing (%d):\n", len(missing))
+				for _, t := range missing {
+					fmt.Printf("  %-28s %-12s %s\n", t.Name, t.Binary, t.Reason)
+				}
+			}
+			if *listTools {
+				fmt.Printf("\ntools (%d):\n", len(tools))
+				for _, t := range tools {
+					fmt.Printf("  %-7s %-30s %-12s %s\n", t.Kind, t.Name, t.Binary, t.Reason)
+				}
 			}
 		}
 		if rep["ok"].(bool) {

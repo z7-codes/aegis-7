@@ -6,8 +6,15 @@ it directly.
 
 ## Meta and state
 
-`GET /api/health` · `GET /api/state` · `GET /api/brand` ·
-`GET /api/logs?level=&limit=`
+`GET /api/health` · `GET /api/version` · `GET /api/doctor` ·
+`GET /api/state` · `GET /api/brand` · `GET /api/logs?level=&limit=`
+
+`GET /api/doctor` returns local checks plus a tool audit. `toolsNative`,
+`toolsShim` and `toolsMissing` count adapters; `binariesNative`,
+`binariesShim` and `binariesMissing` count unique binaries. The `tools` array
+classifies every adapter as `native`, `shim` or `missing`, with a `reason`.
+A shim is a wrapper script detected from its shebang/content; it is not an
+upstream binary.
 
 ## Engagement and credentials
 
@@ -96,6 +103,7 @@ approval gate are unchanged.
 ## Findings and reports
 
 `POST /api/findings` · `PATCH /api/findings/{id}` ·
+`GET /api/findings/{id}/export` ·
 `POST /api/reports/generate` · `GET /api/reports/{id}`
 
 ## Agents and LLM config
