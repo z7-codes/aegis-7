@@ -299,6 +299,7 @@ func TestQueueHuntAdviceRequiresHumanApproval(t *testing.T) {
 	srv := newServer(store, http.NotFoundHandler(), nil)
 	req := httptest.NewRequest(http.MethodPost, "/api/hunt/advice/queue",
 		strings.NewReader(`{"taskId":"task-hunt"}`))
+	authorizeTestRequest(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	if rec.Code != 201 {
@@ -459,7 +460,11 @@ func TestQueueHuntAdviceDoesNotConsumeUnrunCandidates(t *testing.T) {
 	do := func(method, path, body string, code int) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(method, path, strings.NewReader(body)))
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		if method != http.MethodGet && method != http.MethodHead {
+			authorizeTestRequest(t, srv, req)
+		}
+		srv.ServeHTTP(rec, req)
 		if rec.Code != code {
 			t.Fatalf("%s %s status %d (want %d): %s", method, path, rec.Code, code, rec.Body.String())
 		}
@@ -609,7 +614,9 @@ func TestHuntHostHeaderRequiresExplicitAllowFlag(t *testing.T) {
 			"params": params, "rationale": "Read-only host-header comparison on an explicitly in-scope endpoint.",
 		})
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/tools/propose", strings.NewReader(string(body))))
+		req := httptest.NewRequest(http.MethodPost, "/api/tools/propose", strings.NewReader(string(body)))
+		authorizeTestRequest(t, srv, req)
+		srv.ServeHTTP(rec, req)
 		return rec
 	}
 

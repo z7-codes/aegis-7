@@ -76,6 +76,92 @@ func TestCheckSafetyBlocksExcludedHost(t *testing.T) {
 	}
 }
 
+func TestWildcardHostRuleDoesNotIncludeApex(t *testing.T) {
+	if hostMatchesRule("example.test", "*.example.test") {
+		t.Fatal("wildcard scope must not include the apex host")
+	}
+	if !hostMatchesRule("api.example.test", "*.example.test") {
+		t.Fatal("wildcard scope must include subdomains")
+	}
+}
+
+func TestCheckSafetyRejectsUnsupportedSchemesAndRenderedOutOfScopeURL(t *testing.T) {
+	for _, raw := range []string{"file:///etc/passwd", "gopher://example.test/", "ftp://example.test/"} {
+		if err := checkSafety([]string{"curl", raw}, map[string]string{"url": raw}, []string{"example.test"}, nil); err == nil {
+			t.Errorf("unsafe scheme accepted: %q", raw)
+		}
+	}
+
+	err := checkSafety(
+		[]string{"curl", "https://evil.example/"},
+		map[string]string{"url": "https://api.example.test/"},
+		[]string{"example.test"},
+		nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), "out of scope") {
+		t.Fatalf("out-of-scope rendered URL must be rejected, got %v", err)
+	}
+}
+
+func TestCheckSafetyValidatesRenderedHostPorts(t *testing.T) {
+	inScope := "https://api.example.test:8443/"
+	if err := checkSafety(
+		[]string{"curl", inScope},
+		map[string]string{"url": inScope},
+		[]string{"api.example.test:8443"},
+		nil,
+	); err != nil {
+		t.Fatalf("explicitly scoped host:port rejected: %v", err)
+	}
+
+	outOfPort := "https://api.example.test/"
+	if err := checkSafety(
+		[]string{"curl", outOfPort},
+		map[string]string{"url": outOfPort},
+		[]string{"api.example.test:8443"},
+		nil,
+	); err == nil || !strings.Contains(err.Error(), "out of scope") {
+		t.Fatalf("unscoped default port should be rejected, got %v", err)
+	}
+
+	malformed := "https://api.example.test:bad/"
+	if err := checkSafety(
+		[]string{"curl", malformed},
+		map[string]string{"url": malformed},
+		[]string{"api.example.test"},
+		nil,
+	); err == nil {
+		t.Fatal("malformed target port should be rejected")
+	}
+}
+
+func TestCheckSafetyAllowsExplicitPassiveCTService(t *testing.T) {
+	tool := toolByName(t, "curl-crtsh")
+	params := map[string]string{"domain": "example.test"}
+	argv, err := buildArgs(tool, params, &Task{}, Engagement{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := safetyForTool(tool.Name, "url", argv, params, []string{"example.test"}, nil); err != nil {
+		t.Fatalf("explicit passive CT adapter should be allowed: %v", err)
+	}
+	if err := safetyForTool(tool.Name, "url", argv, params, []string{"example.test"}, []string{"crt.sh"}); err == nil {
+		t.Fatal("program exclusion must still block the passive CT service")
+	}
+}
+
+func TestCheckSafetyRejectsOutOfScopeHostHeader(t *testing.T) {
+	err := checkSafety(
+		[]string{"curl", "-H", "Host: evil.example", "https://api.example.test/"},
+		map[string]string{"url": "https://api.example.test/"},
+		[]string{"example.test"},
+		nil,
+	)
+	if err == nil || !strings.Contains(err.Error(), "out of scope") {
+		t.Fatalf("out-of-scope Host header must be rejected, got %v", err)
+	}
+}
+
 func TestCheckForbiddenArgClasses(t *testing.T) {
 	for _, argv := range [][]string{
 		{"curl", "http://169.254.169.254/latest/meta-data/"},
@@ -92,6 +178,9 @@ func TestCheckForbiddenArgClasses(t *testing.T) {
 		{"sqlmap", "-y", "-u", "https://host.test"},
 		{"curl", "--csrf-token", "https://host.test"},
 		{"curl", "--ignore-proxy", "https://host.test"},
+		{"curl", "--resolve", "host.test:443:127.0.0.1"},
+		{"curl", "--connect-to", "host.test:443:evil.test:443"},
+		{"curl", "-x", "http://proxy.test:8080"},
 		{"bash", "-c", "rm -rf /tmp/test"},
 		{"bash", "-c", ":(){ :|:& };:"},
 	} {

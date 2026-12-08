@@ -269,7 +269,7 @@ func buildComboPlan(targetRaw string, scopeBytes []byte, eng Engagement) (ComboP
 		if err != nil {
 			return plan, fmt.Errorf("%s: %w", item.Tool, err)
 		}
-		if err := safetyForTask(t.Kind, argv, item.Params, taskScope, eng.Exclusions); err != nil {
+		if err := safetyForTool(def.Name, t.Kind, argv, item.Params, taskScope, eng.Exclusions); err != nil {
 			return plan, fmt.Errorf("%s: %w", item.Tool, err)
 		}
 		if err := comboCheckStepScope(item.Params, scope); err != nil {

@@ -438,7 +438,10 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 		apiError(w, 500, err.Error())
 		return
 	}
-	client := &http.Client{Jar: jar, Timeout: 20 * time.Second}
+	scopeClient := (&Scope{AllowHosts: scope, DenyHosts: exclusions}).Client()
+	scopeClient.Jar = jar
+	scopeClient.Timeout = 20 * time.Second
+	client := scopeClient
 	if !follow {
 		client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
 	}

@@ -425,6 +425,7 @@ func (s *Store) ensureDefaults(tools []*ToolDef) {
 		s.data.Fingerprints = []*Fingerprint{}
 	}
 	s.data.Tools = mergeBundledTools(s.data.Tools, tools)
+	s.migrateCustomTools(tools)
 	if len(s.data.Agents) == 0 {
 		s.data.Agents = []*Agent{
 			{ID: "agent_coordinator", Name: "Coordinator", Role: "orchestrator", Mode: "XBOW-style swarm", Description: "Plans work, merges notes, files findings. Never executes by itself.", Model: "opencode/free", Enabled: true},
@@ -433,6 +434,36 @@ func (s *Store) ensureDefaults(tools []*ToolDef) {
 			{ID: "agent_auth", Name: "Access Control", Role: "auth", Mode: "PentestGPT loop", Description: "Hypothesis-driven access control checks, human supplies results.", Model: "opencode/free", Enabled: true},
 			{ID: "agent_verify", Name: "Verifier", Role: "verify", Mode: "Aikido/Intruder reproduce", Description: "Reproduce-to-verify and whitebox file:line evidence.", Model: "opencode/free", Enabled: true},
 			{ID: "agent_report", Name: "Reporter", Role: "report", Mode: "Cobalt/H1 human gate", Description: "Drafts scope-compliant reports; validatedBy stays pending until human signs.", Model: "opencode/free", Enabled: true},
+		}
+	}
+}
+
+func (s *Store) migrateCustomTools(bundled []*ToolDef) {
+	bundledNames := make(map[string]bool, len(bundled))
+	for _, tool := range bundled {
+		if tool != nil {
+			bundledNames[strings.ToLower(tool.Name)] = true
+		}
+	}
+	for _, tool := range s.data.Tools {
+		if tool == nil || bundledNames[strings.ToLower(tool.Name)] {
+			continue
+		}
+		if internalAutopilotToolNames[tool.Name] {
+			for _, def := range autopilotToolDefinitions() {
+				if def.Name == tool.Name {
+					*tool = def
+					break
+				}
+			}
+			continue
+		}
+		tool.Pack = "custom"
+		tool.NeedsApproval = true
+		if err := validateToolDefinition(tool); err != nil {
+			tool.Enabled = false
+			tool.Detected = false
+			logLocked(s.data, "WARN", "tools", fmt.Sprintf("disabled legacy custom tool %s: %v", tool.Name, err))
 		}
 	}
 }

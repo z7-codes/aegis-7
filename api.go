@@ -17,13 +17,14 @@ import (
 )
 
 type Server struct {
-	store       *Store
-	static      http.Handler
-	rate        *rateGate
-	vault       *CredentialVault
-	handler     http.Handler
-	autopilotMu sync.Mutex
-	autopilot   *autopilotRuntime
+	store        *Store
+	static       http.Handler
+	rate         *rateGate
+	vault        *CredentialVault
+	sessionToken string
+	handler      http.Handler
+	autopilotMu  sync.Mutex
+	autopilot    *autopilotRuntime
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -52,7 +53,7 @@ func (g *rateGate) wait(maxRPS int) {
 }
 
 func newServer(s *Store, static http.Handler, vault *CredentialVault) *Server {
-	srv := &Server{store: s, static: static, rate: &rateGate{}, vault: vault}
+	srv := &Server{store: s, static: static, rate: &rateGate{}, vault: vault, sessionToken: newSessionToken()}
 	mux := http.NewServeMux()
 	_ = srv
 
@@ -64,6 +65,10 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) *Server {
 	})
 	mux.HandleFunc("GET /api/doctor", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, doctorReport(s.path))
+	})
+	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, http.StatusOK, map[string]string{"token": srv.sessionToken})
 	})
 	mux.HandleFunc("GET /api/convergence", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, buildConvergenceReport(""))
@@ -145,9 +150,8 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) *Server {
 	mux.HandleFunc("GET /api/logs", srv.getLogs)
 
 	mux.Handle("/", srv.staticOr404())
-	// Wrap with CORS at the outer handler.
-	cors := withCORS(mux)
-	srv.handler = cors
+	// Enforce local-origin and session-token policy at the outer handler.
+	srv.handler = withLocalAPIProtection(mux, srv.sessionToken)
 	return srv
 }
 
@@ -162,16 +166,33 @@ func (s *Server) staticOr404() http.Handler {
 	})
 }
 
-func withCORS(next http.Handler) http.Handler {
+func withLocalAPIProtection(next http.Handler, sessionToken string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin != "" {
+			allowed := sameOriginRequest(origin, r) || extensionTrafficOrigin(origin, r)
+			if !allowed {
+				apiError(w, http.StatusForbidden, "foreign Origin is not allowed")
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Add("Vary", "Origin")
+		}
 		if r.Method == http.MethodOptions {
+			if origin != "" {
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS")
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			if !validSessionAuthorization(r.Header.Get("Authorization"), sessionToken) {
+				apiError(w, http.StatusUnauthorized, "valid session bearer token required")
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -768,6 +789,9 @@ func (s *Server) addTool(w http.ResponseWriter, r *http.Request) {
 	if t.Category == "" {
 		t.Category = "custom"
 	}
+	t.NeedsApproval = true
+	t.Pack = "custom"
+	t.Path = ""
 	if err := validateToolDefinition(&t); err != nil {
 		apiError(w, 400, err.Error())
 		return
@@ -837,7 +861,7 @@ func (s *Server) queueProposal(taskID, tool string, params map[string]string, ra
 		if err != nil {
 			return err
 		}
-		if err := safetyForTask(task.Kind, a, params, task.Scope, eng.Exclusions); err != nil {
+		if err := safetyForTool(def.Name, task.Kind, a, params, task.Scope, eng.Exclusions); err != nil {
 			return err
 		}
 		argv = a

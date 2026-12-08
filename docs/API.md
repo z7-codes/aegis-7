@@ -1,8 +1,18 @@
 # API
 
 All routes are JSON. `GET /api/state` returns the full snapshot. The console
-binds to `127.0.0.1` by default and has no built-in authentication; do not expose
-it directly.
+binds to `127.0.0.1` by default. Every non-read API request requires the random
+process-session bearer token from `GET /api/session` in an `Authorization:
+Bearer ...` header. The session endpoint is `no-store`; browser-origin requests
+are accepted only from the same loopback origin. Do not expose the console
+directly or through a public-hostname reverse proxy. For remote use, connect
+through an SSH local port forward.
+
+The browser extension needs the same token for `POST /api/traffic`. Copy it
+from **Tools Registry** in the console and paste it into the extension popup.
+Its cross-origin access is limited to authenticated traffic uploads; it cannot
+read console state. The process-session token changes on restart, so update the
+extension's saved token after restarting the console.
 
 ## Meta and state
 
@@ -57,7 +67,9 @@ bundled pack is accepted only if every tool passes the same placeholder,
 forbidden-argument, risk and approval checks as a custom tool, stays at
 low/medium risk and under 180 seconds, and does not duplicate an existing name.
 Pack tools carry a `pack` field for provenance; `POST /api/tools` still validates
-operator-added definitions at the boundary.
+operator-added definitions at the boundary. Custom entries are limited to
+bundled binary names, require human approval, and cannot hard-code URL or Host
+targets; use scoped placeholders instead.
 
 ## Assets and traffic
 

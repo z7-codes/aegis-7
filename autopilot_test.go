@@ -208,6 +208,7 @@ func TestAutopilotStopMidRun(t *testing.T) {
 	}
 	// Stop should be honoured between steps; current request is in-flight.
 	req := httptest.NewRequest(http.MethodPost, "/api/autopilot/stop", nil)
+	authorizeTestRequest(t, srv, req)
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	if rec.Code != 200 {

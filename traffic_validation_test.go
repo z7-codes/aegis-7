@@ -192,6 +192,7 @@ func TestValidateTrafficAPIIsEvidenceOnly(t *testing.T) {
 	do := func(body string) TrafficValidationReport {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, "/api/traffic/validate", strings.NewReader(body))
+		authorizeTestRequest(t, handler, req)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {

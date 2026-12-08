@@ -131,6 +131,7 @@ func TestScopeClientBlocksOutOfScopeRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse in-scope port: %v", err)
 	}
+
 	scope := &Scope{
 		AllowHosts: []string{inURL.Hostname()},
 		AllowPorts: []int{port},
@@ -156,5 +157,18 @@ func TestScopeClientBlocksOutOfScopeRedirect(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "OUT_OF_SCOPE") {
 		t.Fatalf("missing OUT_OF_SCOPE log line: %q", logs.String())
+	}
+}
+
+func TestScopeCheckAppliesHostExclusionsBeforeAllowRules(t *testing.T) {
+	scope := &Scope{
+		AllowHosts: []string{"*.example.test"},
+		DenyHosts:  []string{"api.example.test"},
+	}
+	if err := scope.Check(mustParseURL(t, "https://api.example.test/")); !errors.Is(err, ErrOutOfScope) {
+		t.Fatalf("explicit host exclusion must override wildcard allow, got %v", err)
+	}
+	if err := scope.Check(mustParseURL(t, "https://www.example.test/")); err != nil {
+		t.Fatalf("non-excluded wildcard subdomain should remain in scope, got %v", err)
 	}
 }

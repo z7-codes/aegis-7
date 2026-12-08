@@ -274,7 +274,7 @@ func (s *Server) step(task *Task, cand StepCandidate) (argv []string, result Too
 		if err != nil {
 			return fmt.Errorf("proposal no longer valid: %w", err)
 		}
-		if err := safetyForTask(t.Kind, fresh, preparedParams, t.Scope, eng.Exclusions); err != nil {
+		if err := safetyForTool(def.Name, t.Kind, fresh, preparedParams, t.Scope, eng.Exclusions); err != nil {
 			return fmt.Errorf("safety re-check failed: %w", err)
 		}
 		if err := checkForbiddenArgs(fresh); err != nil {

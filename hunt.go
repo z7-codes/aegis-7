@@ -994,7 +994,7 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 					}
 					continue
 				}
-				if err := safetyForTask(task.Kind, argv, params, task.Scope, st.Engagement.Exclusions); err != nil {
+				if err := safetyForTool(def.Name, task.Kind, argv, params, task.Scope, st.Engagement.Exclusions); err != nil {
 					resp.SkippedUnsafe++
 					continue
 				}

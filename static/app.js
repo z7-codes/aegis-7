@@ -38,6 +38,7 @@ function applyDensity(dense) {
 function toggleDensity() { applyDensity(!document.body.classList.contains('dense')); }
 
 let S = { meta:{brand:{}}, targets:[], tasks:[], findings:[], assets:[], traffic:[], agents:[], logs:[], tools:[], approvals:[] };
+let sessionToken = '';
 let H = { taskId:'', limit:'1', advice:null, triage:null, playbooks:null,
           form:{observation:'', evidence:'', url:'', host:'', createDraft:false} };
 let view = 'overview', selTask = null, selFinding = null, selTraffic = null, taskTab = 'notes';
@@ -46,12 +47,28 @@ let hiddenTypes = new Set();
 async function api(path, method = 'GET', body) {
   const opt = { method, headers: {} };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
-  const res = await fetch(path, opt);
+  const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(method.toUpperCase());
+  if (mutating) opt.headers.Authorization = 'Bearer ' + await getSessionToken();
+  let res = await fetch(path, opt);
+  if (mutating && res.status === 401) {
+    sessionToken = '';
+    opt.headers.Authorization = 'Bearer ' + await getSessionToken();
+    res = await fetch(path, opt);
+  }
   const txt = await res.text();
   let data;
   try { data = txt ? JSON.parse(txt) : null; } catch { data = txt; }
   if (!res.ok) throw new Error(data?.error || `${res.status} ${res.statusText}`);
   return data;
+}
+
+async function getSessionToken() {
+  if (sessionToken) return sessionToken;
+  const res = await fetch('/api/session', {cache:'no-store'});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.token) throw new Error(data.error || 'Could not obtain the local API session token');
+  sessionToken = data.token;
+  return sessionToken;
 }
 
 function toast(msg, bad = false) {
@@ -950,6 +967,12 @@ function renderTools() {
     <pre class="code" style="margin-top:7px">${esc((t.argsTemplate||[]).join(' '))||'(no default args)'}</pre></div>`).join('');
 }
 $('#refreshToolsBtn').onclick = async () => { try { await api('/api/tools/refresh','POST',{}); toast('PATH rescanned'); load(); } catch(e){toast(e.message,true);} };
+$('#copyExtensionTokenBtn').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(await getSessionToken());
+    toast('Local extension token copied');
+  } catch(e) { toast('Could not copy the extension token: ' + e.message, true); }
+};
 $('#toolAddBtn').onclick = async () => {
   const body = {name:$('#toolName').value,binary:$('#toolBinary').value,category:$('#toolCategory').value,
     risk:$('#toolRisk').value,timeoutSec:Number($('#toolTimeout').value||120),argsTemplate:$('#toolArgs').value.split(/\s+/).filter(Boolean)};

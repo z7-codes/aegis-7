@@ -200,10 +200,14 @@ over REST. See [`docs/API.md`](docs/API.md).
 
 1. `chrome://extensions` → enable Developer mode.
 2. **Load unpacked** → select `extension/`.
-3. Set the console URL and an optional task ID, then Save.
-4. Browse your authorized target and use the DevTools **AEGIS-7** panel.
+3. In the console's **Tools Registry**, click **Copy extension token**.
+4. In the extension popup, set the console URL, paste the token, optionally set
+   a task ID, and Save.
+5. Browse your authorized target and use the DevTools **AEGIS-7** panel.
 
-Bodies are capped and nothing leaves your machine.
+The token authorizes traffic uploads to the local console. Keep it private;
+uploads are accepted only from the extension's traffic endpoint. Bodies are
+capped and nothing leaves your machine.
 
 ## Engagement presets
 
@@ -212,16 +216,21 @@ exclusions, required identification headers, a request budget and hard mode.
 
 ```bash
 curl -X POST http://127.0.0.1:8787/api/engagement/preset/aspira-vdp \
-  -H 'Content-Type: application/json' -d '{"username":"your-handle"}'
+  -H 'Content-Type: application/json' \
+  -H 'Authorization: Bearer <token from GET /api/session>' \
+  -d '{"username":"your-handle"}'
 ```
 
 Bundled: `aspira-vdp`, `flexport-vdp`, `bpost-etracker-vdp`, `esa-vdp`.
 
 ## Network exposure and storage
 
-No built-in authentication. It binds to `127.0.0.1` by default; behind anything
-else, use an authenticated reverse proxy or an SSH tunnel. Never commit
-`data/state.json` — it holds traffic, notes and findings.
+Mutating API routes require a random bearer token generated for each process,
+and browser requests must use a loopback origin. The console binds to
+`127.0.0.1` by default; do not expose it directly or through a public-hostname
+reverse proxy. For remote use, access it through an SSH local port forward so
+the browser still uses a loopback URL. Never commit `data/state.json` — it
+holds traffic, notes and findings.
 
 ## Docs
 

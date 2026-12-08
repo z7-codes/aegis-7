@@ -2,7 +2,7 @@
 const $ = s => document.querySelector(s);
 const DEFAULT_BASE = 'http://127.0.0.1:8787';
 
-let cfg = { base: DEFAULT_BASE, taskId: '', enabled: true, maxBody: 65536 };
+let cfg = { base: DEFAULT_BASE, taskId: '', token: '', enabled: true, maxBody: 65536 };
 let captured = 0, queue = [];
 
 chrome.storage.local.get(cfg, saved => {
@@ -86,7 +86,7 @@ async function send(entry) {
   try {
     const res = await fetch(cfg.base.replace(/\/$/, '') + '/api/traffic', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg.token },
       body: JSON.stringify(entry),
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);

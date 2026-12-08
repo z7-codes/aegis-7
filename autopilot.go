@@ -299,25 +299,29 @@ func sameTargetish(a, b string) bool {
 
 func ensureAutopilotTools(st *State) {
 	detectTools(st.Tools)
-	ensure := func(def ToolDef) {
+	for _, def := range autopilotToolDefinitions() {
+		p, err := exec.LookPath(def.Binary)
+		def.Detected, def.Path, def.Enabled = err == nil, p, true
+		found := false
 		for _, t := range st.Tools {
 			if t != nil && t.Name == def.Name {
-				p, err := exec.LookPath(t.Binary)
-				t.Detected = err == nil
-				t.Path = p
-				t.Enabled = true
-				return
+				*t = def
+				found = true
+				break
 			}
 		}
-		p, err := exec.LookPath(def.Binary)
-		def.Detected = err == nil
-		def.Path = p
-		def.Enabled = true
-		st.Tools = append(st.Tools, &def)
+		if !found {
+			st.Tools = append(st.Tools, &def)
+		}
 	}
-	ensure(ToolDef{Name: "autopilot-katana", Binary: "katana", Category: "discovery", Risk: "low", Description: "Autopilot discovery crawler (katana)", NeedsApproval: false, TimeoutSec: 90, ArgsTemplate: []string{"-u", "{url}", "-d", "2", "-silent", "-rl", "5"}})
-	ensure(ToolDef{Name: "autopilot-ffuf", Binary: "ffuf", Category: "fuzz", Risk: "medium", Description: "Autopilot parameter mining (ffuf)", NeedsApproval: false, TimeoutSec: 120, ArgsTemplate: []string{"-u", "{url}?FUZZ=1", "-w", "{wordlist}", "-mr", "FUZZ", "-rate", "10"}})
-	ensure(ToolDef{Name: "autopilot-nuclei", Binary: "nuclei", Category: "scan", Risk: "medium", Description: "Autopilot exposure/misconfig scan (nuclei)", NeedsApproval: false, TimeoutSec: 180, ArgsTemplate: []string{"-u", "{url}", "-tags", "exposure,misconfig", "-rate-limit", "5"}})
+}
+
+func autopilotToolDefinitions() []ToolDef {
+	return []ToolDef{
+		{Name: "autopilot-katana", Binary: "katana", Category: "discovery", Risk: "low", Description: "Autopilot discovery crawler (katana)", NeedsApproval: false, TimeoutSec: 90, ArgsTemplate: []string{"-u", "{url}", "-d", "2", "-silent", "-rl", "5"}, Pack: "autopilot", Enabled: true},
+		{Name: "autopilot-ffuf", Binary: "ffuf", Category: "fuzz", Risk: "medium", Description: "Autopilot parameter mining (ffuf)", NeedsApproval: false, TimeoutSec: 120, ArgsTemplate: []string{"-u", "{url}?FUZZ=1", "-w", "{wordlist}", "-mr", "FUZZ", "-rate", "10"}, Pack: "autopilot", Enabled: true},
+		{Name: "autopilot-nuclei", Binary: "nuclei", Category: "scan", Risk: "medium", Description: "Autopilot exposure/misconfig scan (nuclei)", NeedsApproval: false, TimeoutSec: 180, ArgsTemplate: []string{"-u", "{url}", "-tags", "exposure,misconfig", "-rate-limit", "5"}, Pack: "autopilot", Enabled: true},
+	}
 }
 
 func (s *Server) autopilotLoop(rt *autopilotRuntime) {

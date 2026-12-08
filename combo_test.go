@@ -152,6 +152,7 @@ func TestComboPlanAPI(t *testing.T) {
 	}
 	handler := newServer(store, nil, nil)
 	req := httptest.NewRequest(http.MethodPost, "/api/combo/plan", bytes.NewReader(body))
+	authorizeTestRequest(t, handler, req)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

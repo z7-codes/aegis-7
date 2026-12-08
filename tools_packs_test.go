@@ -155,7 +155,7 @@ func TestBundledPackToolsAreScopeAndForbiddenBound(t *testing.T) {
 				if err != nil {
 					t.Fatalf("valid parameters rejected: %v", err)
 				}
-				if err := safetyForTask(kind, argv, params, scope, nil); err != nil {
+				if err := safetyForTool(tool.Name, kind, argv, params, scope, nil); err != nil {
 					t.Fatalf("in-scope parameters rejected: %v", err)
 				}
 				bad := map[string]string{}
@@ -176,7 +176,7 @@ func TestBundledPackToolsAreScopeAndForbiddenBound(t *testing.T) {
 					if err != nil {
 						t.Fatalf("out-of-scope value could not be built: %v", err)
 					}
-					if err := safetyForTask(kind, badArgv, bad, scope, nil); err == nil || !strings.Contains(err.Error(), "out of scope") {
+					if err := safetyForTool(tool.Name, kind, badArgv, bad, scope, nil); err == nil || !strings.Contains(err.Error(), "out of scope") {
 						t.Fatalf("out-of-scope value was not blocked: %v", err)
 					}
 				}

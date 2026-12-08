@@ -47,6 +47,7 @@ func (e *OutOfScopeError) Unwrap() error { return ErrOutOfScope }
 // prefixes; DenyRegex is matched against the URL and its path variants.
 type Scope struct {
 	AllowHosts []string
+	DenyHosts  []string
 	AllowPorts []int
 	DenyPaths  []string
 	DenyRegex  []*regexp.Regexp
@@ -339,6 +340,9 @@ func (s *Scope) Check(u *url.URL) error {
 	host, err := normalizeHost(u.Hostname())
 	if err != nil {
 		return rejectScope(u, "invalid host: "+err.Error())
+	}
+	if s != nil && hostExcluded(host, s.DenyHosts) {
+		return rejectScope(u, "host excluded by scope policy")
 	}
 	port, err := requestPort(u)
 	if err != nil {

@@ -266,8 +266,8 @@
       <!-- TOOLS -->
       <section class="view" data-view="tools">
         <div class="panel">
-          <div class="panel-head"><h3>Tools registry</h3><button class="btn small" id="refreshToolsBtn">Rescan PATH</button></div>
-          <p class="hint">AEGIS-7 proposes argv arrays from this registry. Any PATH binary can be added. Execution always goes through the approval queue.</p>
+          <div class="panel-head"><h3>Tools registry</h3><div class="filters"><button class="btn small" id="copyExtensionTokenBtn">Copy extension token</button><button class="btn small" id="refreshToolsBtn">Rescan PATH</button></div></div>
+          <p class="hint">AEGIS-7 proposes argv arrays from this registry. Custom entries use bundled binaries and always require human approval. Execution is scope-checked.</p>
           <div id="toolList" class="list"></div>
         </div>
         <div class="panel form-panel">

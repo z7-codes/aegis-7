@@ -5,12 +5,14 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
 
 var (
 	toolBraceRe = regexp.MustCompile(`\{[^}]*\}`)
+	customBinaryNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$`)
 )
 
 var allowedToolPlaceholders = map[string]bool{
@@ -22,6 +24,11 @@ var allowedToolPlaceholders = map[string]bool{
 }
 
 var validToolRisks = map[string]bool{"low": true, "medium": true, "high": true}
+var internalAutopilotToolNames = map[string]bool{
+	"autopilot-katana": true,
+	"autopilot-ffuf":    true,
+	"autopilot-nuclei":  true,
+}
 
 func validateToolDefinition(t *ToolDef) error {
 	if t == nil {
@@ -29,6 +36,20 @@ func validateToolDefinition(t *ToolDef) error {
 	}
 	if strings.TrimSpace(t.Name) == "" || strings.TrimSpace(t.Binary) == "" {
 		return fmt.Errorf("tool name and binary are required")
+	}
+	if strings.EqualFold(t.Pack, "custom") {
+		if !t.NeedsApproval {
+			return fmt.Errorf("tool %s: custom tools require human approval", t.Name)
+		}
+		if err := validateCustomToolBinary(t.Binary); err != nil {
+			return fmt.Errorf("tool %s: %w", t.Name, err)
+		}
+		if t.Path != "" && !toolPathMatchesBinary(t.Path, t.Binary) {
+			return fmt.Errorf("tool %s: custom tool path does not match its binary", t.Name)
+		}
+		if err := validateCustomToolTargets(t.ArgsTemplate); err != nil {
+			return fmt.Errorf("tool %s: %w", t.Name, err)
+		}
 	}
 	if strings.TrimSpace(t.Category) == "" {
 		return fmt.Errorf("tool %s: category is required", t.Name)
@@ -55,6 +76,53 @@ func validateToolDefinition(t *ToolDef) error {
 			if len(parts) != 2 || parts[0] != match || !allowedToolPlaceholders[parts[1]] {
 				return fmt.Errorf("tool %s: unsupported placeholder %q", t.Name, match)
 			}
+		}
+	}
+	return nil
+}
+
+func toolPathMatchesBinary(path, binary string) bool {
+	base := strings.ToLower(filepath.Base(path))
+	name := strings.ToLower(binary)
+	return strings.TrimSuffix(base, ".exe") == strings.TrimSuffix(name, ".exe")
+}
+
+func validateCustomToolBinary(binary string) error {
+	if !customBinaryNameRe.MatchString(binary) || filepath.Base(binary) != binary {
+		return fmt.Errorf("custom binary must be a command name without a path or arguments")
+	}
+	name := strings.TrimSuffix(strings.ToLower(binary), ".exe")
+	for _, forbidden := range []string{
+		"sh", "bash", "dash", "zsh", "fish", "csh", "tcsh", "cmd", "powershell", "pwsh",
+		"wscript", "cscript", "busybox", "env", "python", "python2", "python3", "node",
+		"nodejs", "deno", "bun", "ruby", "perl", "php", "lua",
+	} {
+		if name == forbidden {
+			return fmt.Errorf("custom binary %q is an interpreter or command wrapper and is not allowed", binary)
+		}
+	}
+	allowed := false
+	for _, tool := range defaultTools() {
+		if toolPathMatchesBinary(tool.Binary, binary) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return fmt.Errorf("custom binary %q is not in the bundled tool allowlist", binary)
+	}
+	return nil
+}
+
+func validateCustomToolTargets(args []string) error {
+	for _, arg := range args {
+		value := strings.TrimSpace(arg)
+		lower := strings.ToLower(value)
+		if strings.Contains(value, "://") && !strings.Contains(value, "{") {
+			return fmt.Errorf("static URL targets are not allowed; use a scoped target placeholder")
+		}
+		if strings.HasPrefix(lower, "host:") && !strings.Contains(value, "{") {
+			return fmt.Errorf("static Host headers are not allowed; use a scoped host placeholder")
 		}
 	}
 	return nil

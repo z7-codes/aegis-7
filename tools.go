@@ -161,6 +161,7 @@ var forbiddenArgPatterns = []string{
 	"100.100.100.200", "/etc/shadow", "/etc/passwd", "id_rsa", ".aws/credentials",
 	".ssh/", "rm -rf", ":(){", "--script dos", "--max-rate 100000", "-t5", "--risk=3",
 	"--risk 3", "--batch", "-y", "--csrf-token", "--ignore-proxy",
+	"--resolve", "--connect-to", "--proxy", "--preproxy", "-x ",
 }
 
 func hostFromValue(v string) string {
@@ -211,7 +212,7 @@ func hostMatchesRule(host, rule string) bool {
 	// to match "docs.api.uat.example.com", not just "uat.example.com".
 	if strings.HasPrefix(rule, "*.") {
 		base := strings.TrimPrefix(rule, "*.")
-		if host == base || strings.HasSuffix(host, "."+base) {
+		if host != base && strings.HasSuffix(host, "."+base) {
 			return true
 		}
 	}
@@ -273,22 +274,51 @@ func checkForbiddenArgs(argv []string) error {
 
 // checkSafety enforces scope lock, program exclusions and the forbidden class list.
 func checkSafety(argv []string, params map[string]string, scope, exclusions []string) error {
+	return checkSafetyWithServices(argv, params, scope, exclusions, nil)
+}
+
+func checkSafetyWithServices(argv []string, params map[string]string, scope, exclusions []string, serviceHosts map[string]bool) error {
 	if err := checkForbiddenArgs(argv); err != nil {
 		return err
 	}
 	for _, key := range []string{"domain", "host", "url", "target"} {
 		if raw, ok := params[key]; ok {
-			h := hostFromValue(raw)
-			if h == "" {
+			if strings.TrimSpace(raw) == "" {
 				continue
 			}
-			for _, rule := range exclusions {
-				if hostMatchesRule(h, rule) {
-					return fmt.Errorf("excluded by program rules: %s (matches %q)", h, rule)
+			if err := requireTargetInScope(raw, scope, exclusions); err != nil {
+				return err
+			}
+		}
+	}
+	for i, arg := range argv {
+		candidate := strings.TrimSpace(arg)
+		if strings.Contains(candidate, "=") {
+			_, value, ok := strings.Cut(candidate, "=")
+			if ok && value != "" {
+				candidate = strings.TrimSpace(value)
+			}
+		}
+		if strings.Contains(candidate, "://") {
+			h, port, _, err := scopedTargetDetails(candidate)
+			if err != nil {
+				return fmt.Errorf("unsafe rendered URL in argv[%d]: %w", i, err)
+			}
+			if err := requireTargetInScope(candidate, scope, exclusions); err != nil {
+				if !serviceHosts[h] || port != 443 || hostExcluded(h, exclusions) {
+					return fmt.Errorf("rendered argv[%d]: %w", i, err)
 				}
 			}
-			if !hostInScope(h, scope, exclusions) {
-				return fmt.Errorf("out of scope: %s (allowed: %s)", h, strings.Join(scope, ", "))
+			continue
+		}
+		if strings.HasPrefix(strings.ToLower(candidate), "host:") {
+			hostValue := strings.TrimSpace(candidate[len("host:"):])
+			_, _, _, err := scopedTargetDetails(hostValue)
+			if err != nil {
+				return fmt.Errorf("unsafe rendered Host header: %w", err)
+			}
+			if err := requireTargetInScope(hostValue, scope, exclusions); err != nil {
+				return fmt.Errorf("rendered Host header: %w", err)
 			}
 		}
 	}
@@ -311,6 +341,105 @@ func checkSafety(argv []string, params map[string]string, scope, exclusions []st
 		return errors.New("no scope defined on task; refusing tool proposal")
 	}
 	return nil
+}
+
+func scopedTargetDetails(raw string) (host string, port int, hasPort bool, err error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", 0, false, nil
+	}
+	if strings.Contains(raw, "://") {
+		u, parseErr := url.Parse(raw)
+		if parseErr != nil {
+			return "", 0, false, fmt.Errorf("invalid URL")
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return "", 0, false, fmt.Errorf("URL scheme %q is not allowed", u.Scheme)
+		}
+		if u.User != nil {
+			return "", 0, false, fmt.Errorf("URL user information is not allowed")
+		}
+		if u.Opaque != "" || u.Hostname() == "" {
+			return "", 0, false, fmt.Errorf("expected an absolute HTTP(S) URL")
+		}
+		port, err := requestPort(u)
+		if err != nil {
+			return "", 0, false, err
+		}
+		return strings.ToLower(u.Hostname()), port, true, nil
+	}
+	if ip := net.ParseIP(strings.Trim(raw, "[]")); ip != nil {
+		return strings.ToLower(ip.String()), 0, false, nil
+	}
+	if host, rawPort, splitErr := net.SplitHostPort(raw); splitErr == nil {
+		port, err := parsePortValue(rawPort)
+		if err != nil {
+			return "", 0, false, err
+		}
+		if strings.TrimSpace(host) == "" {
+			return "", 0, false, fmt.Errorf("host is empty")
+		}
+		return strings.ToLower(strings.Trim(host, "[]")), port, true, nil
+	}
+	if strings.Count(raw, ":") == 1 {
+		return "", 0, false, fmt.Errorf("invalid host:port %q", raw)
+	}
+	u, parseErr := url.Parse(raw)
+	if parseErr != nil {
+		return "", 0, false, fmt.Errorf("invalid target")
+	}
+	if u.Scheme != "" {
+		return "", 0, false, fmt.Errorf("URL must be absolute HTTP(S)")
+	}
+	return hostFromValue(raw), 0, false, nil
+}
+
+func requireTargetInScope(raw string, scope, exclusions []string) error {
+	host, port, hasPort, err := scopedTargetDetails(raw)
+	if err != nil {
+		return fmt.Errorf("unsafe target: %w", err)
+	}
+	if host == "" {
+		return nil
+	}
+	for _, rule := range exclusions {
+		if hostMatchesRule(host, rule) {
+			return fmt.Errorf("excluded by program rules: %s (matches %q)", host, rule)
+		}
+	}
+	for _, rule := range scope {
+		if !hostMatchesRule(host, rule) {
+			continue
+		}
+		rulePort, hasRulePort, err := scopeRulePort(rule)
+		if err != nil {
+			continue
+		}
+		if hasRulePort && (!hasPort || rulePort != port) {
+			continue
+		}
+		return nil
+	}
+	return fmt.Errorf("out of scope: %s (allowed: %s)", host, strings.Join(scope, ", "))
+}
+
+func scopeRulePort(rule string) (int, bool, error) {
+	if strings.Contains(rule, "://") {
+		u, err := url.Parse(rule)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return 0, false, fmt.Errorf("invalid URL scope rule")
+		}
+		port, err := requestPort(u)
+		return port, true, err
+	}
+	parsed, err := parseHostRule(rule)
+	if err == nil {
+		return parsed.port, parsed.port != 0, nil
+	}
+	if strings.Contains(rule, ":") {
+		return 0, false, err
+	}
+	return 0, false, nil
 }
 
 // localTargetKinds describe tasks whose target is a file, device, source tree
@@ -429,6 +558,17 @@ func safetyForTask(kind string, argv []string, params map[string]string, scope, 
 		return checkLocalSafety(argv, params, scope)
 	}
 	return checkSafety(argv, params, scope, exclusions)
+}
+
+func safetyForTool(toolName, kind string, argv []string, params map[string]string, scope, exclusions []string) error {
+	if isLocalTargetKind(kind) {
+		return checkLocalSafety(argv, params, scope)
+	}
+	services := map[string]bool{}
+	if toolName == "curl-crtsh" {
+		services["crt.sh"] = true
+	}
+	return checkSafetyWithServices(argv, params, scope, exclusions, services)
 }
 
 type cappedWriter struct {

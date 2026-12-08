@@ -27,6 +27,9 @@ func modeRequest(t *testing.T, srv http.Handler, method, path, body string) *htt
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if method != http.MethodGet && method != http.MethodHead {
+		authorizeTestRequest(t, srv, req)
+	}
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	return rec

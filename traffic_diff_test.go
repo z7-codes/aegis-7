@@ -119,6 +119,7 @@ func TestCompareTrafficAPIExposesStructuredDiff(t *testing.T) {
 	handler := newServer(store, nil, nil)
 	req := httptest.NewRequest(http.MethodPost, "/api/traffic/compare",
 		strings.NewReader(`{"a":"traf-a","b":"traf-b"}`))
+	authorizeTestRequest(t, handler, req)
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
