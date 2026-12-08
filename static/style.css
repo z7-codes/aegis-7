@@ -1,20 +1,20 @@
 /* AEGIS-7 Operator Console — light-first, 1px rules */
 :root{
-  --field:#F4F6F8; --surface:#FFFFFF; --ink:#182230; --muted:#667085;
-  --rule:#E2E7EE; --signal:#A85D0A; --live:#C43D4B; --pass:#287A55; --fail:#B94335;
-  --radius:8px;
+  --field:#FBFBF9; --surface:#FFFFFF; --ink:#0E1013; --muted:#5F6570;
+  --rule:#E4E2DC; --signal:#A96300; --live:#C4121F; --pass:#2F7D4F; --fail:#B3402E;
+  --radius:3px;
   --mono:ui-monospace,SFMono-Regular,Consolas,'Liberation Mono',Menlo,monospace;
   --sans:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;
   --bg:var(--field); --panel-bg:var(--surface); --panel-bg-2:var(--surface);
   --ink-2:var(--ink); --muted-2:var(--muted); --rule-2:var(--rule);
-  --hover:#F0F3F6; --sel:#FBF2E6; --input-bg:#FFFFFF;
+  --hover:#F3F2EC; --sel:#F7EEDD; --input-bg:#FFFFFF;
 }
 html[data-theme="dark"]{
-  --bg:#0C1118; --panel-bg:#131B25; --panel-bg-2:#101720;
-  --ink:#E9EEF5; --muted:#9AA8B8; --rule:#283545;
-  --signal:#F0B35A; --live:#FF6878; --pass:#70D2A0; --fail:#FF8172;
-  --hover:#1B2633; --sel:#2A2116; --input-bg:#101720;
-  --field:#0C1118; --surface:#131B25;
+  --bg:#0B0D10; --panel-bg:#14181D; --panel-bg-2:#101418;
+  --ink:#E7E9ED; --muted:#A3AAB4; --rule:#2A3038;
+  --signal:#E8A33D; --live:#FF4D5E; --pass:#6FCF97; --fail:#F06A5A;
+  --hover:#1B2027; --sel:#2A2216; --input-bg:#101418;
+  --field:#0B0D10; --surface:#14181D;
 }
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px}

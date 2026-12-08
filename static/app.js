@@ -143,12 +143,15 @@ async function load() {
 
 function brandSetup() {
   const b = S.meta?.brand || {};
-  const ver = S._version ? ` ${S._version}` : '';
-  document.title = `${b.name || 'AEGIS-7'} · Operator Console`;
-  $('#brandName').textContent = b.name || 'AEGIS-7';
-  $('#brandTag').textContent = b.footer || 'Built for Z7';
-  $('#footerMini').textContent = b.footer || 'Built for Z7';
-  $('#footer').textContent = `${b.footer || 'Built for Z7'} · ${b.name || 'AEGIS-7'}${ver} · Authorized use only`;
+  const ver = S._version ? ` ${S._version}` : (b.version ? ` ${b.version}` : '');
+  const name = b.name || 'AEGIS-7';
+  const tag = b.tagline || 'Operator Console';
+  const foot = b.footer || 'Built for Z7';
+  document.title = `${name} · Operator Console`;
+  $('#brandName').textContent = name;
+  $('#brandTag').textContent = tag;
+  $('#footerMini').textContent = foot;
+  $('#footer').textContent = `${foot} · ${name}${ver} · Authorized use only`;
 }
 
 function render() {
