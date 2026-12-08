@@ -15,7 +15,7 @@ func TestHostInScope(t *testing.T) {
 		host string
 		want bool
 	}{
-		{"example.test", true},
+		{"example.test", false}, // *.example.test matches subdomains only, not the apex
 		{"api.example.test", true},
 		{"notexample.test", false},
 		{"10.1.2.3", true},  // allowed by the 10.0.0.0/8 CIDR entry

@@ -156,12 +156,20 @@ func buildArgs(t *ToolDef, params map[string]string, task *Task, eng Engagement)
 	return args, nil
 }
 
-var forbiddenArgPatterns = []string{
+// forbiddenArgSubstrings are matched anywhere in the joined argv (case-insensitive).
+var forbiddenArgSubstrings = []string{
 	"169.254.169.254", "metadata.google.internal", "metadata.azure.com",
 	"100.100.100.200", "/etc/shadow", "/etc/passwd", "id_rsa", ".aws/credentials",
-	".ssh/", "rm -rf", ":(){", "--script dos", "--max-rate 100000", "-t5", "--risk=3",
-	"--risk 3", "--batch", "-y", "--csrf-token", "--ignore-proxy",
-	"--resolve", "--connect-to", "--proxy", "--preproxy", "-x ",
+	".ssh/", "rm -rf", ":(){", "--script dos", "--max-rate 100000", "-t5",
+	"--risk=3", "--risk 3", "--batch", "-y", "--csrf-token", "--ignore-proxy",
+}
+
+// forbiddenArgFlags are matched only as exact, case-sensitive argv tokens (or
+// before an inline "=value"). This keeps curl's -X/--request method flag from
+// being mistaken for the -x/--proxy short flag.
+var forbiddenArgFlags = map[string]bool{
+	"-x": true, "--proxy": true, "--preproxy": true,
+	"--resolve": true, "--connect-to": true,
 }
 
 func hostFromValue(v string) string {
@@ -264,12 +272,40 @@ func hostInScope(host string, scope, exclusions []string) bool {
 
 func checkForbiddenArgs(argv []string) error {
 	joined := strings.ToLower(strings.Join(argv, " "))
-	for _, pattern := range forbiddenArgPatterns {
+	for _, pattern := range forbiddenArgSubstrings {
 		if strings.Contains(joined, pattern) {
 			return fmt.Errorf("blocked by safety policy: %q", pattern)
 		}
 	}
+	for _, arg := range argv {
+		token := arg
+		if i := strings.IndexByte(token, '='); i >= 0 {
+			token = token[:i]
+		}
+		if forbiddenArgFlags[token] || (len(token) > 2 && strings.HasPrefix(token, "-x")) {
+			return fmt.Errorf("blocked by safety policy: %q", token)
+		}
+	}
 	return nil
+}
+
+// leadingURLScheme returns the lowercase scheme if s begins with a URL scheme
+// followed by "://" (e.g. "https://host"), or "" otherwise. Strings such as
+// "Origin: https://x" are ignored because the scheme is not leading.
+func leadingURLScheme(s string) string {
+	i := strings.Index(s, "://")
+	if i <= 0 {
+		return ""
+	}
+	scheme := s[:i]
+	for j, r := range scheme {
+		letter := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		ok := letter || (r >= '0' && r <= '9') || r == '+' || r == '-' || r == '.'
+		if !ok || (j == 0 && !letter) {
+			return ""
+		}
+	}
+	return strings.ToLower(scheme)
 }
 
 // checkSafety enforces scope lock, program exclusions and the forbidden class list.
@@ -293,13 +329,15 @@ func checkSafetyWithServices(argv []string, params map[string]string, scope, exc
 	}
 	for i, arg := range argv {
 		candidate := strings.TrimSpace(arg)
-		if strings.Contains(candidate, "=") {
-			_, value, ok := strings.Cut(candidate, "=")
-			if ok && value != "" {
+		if strings.HasPrefix(candidate, "-") {
+			if _, value, ok := strings.Cut(candidate, "="); ok && value != "" {
 				candidate = strings.TrimSpace(value)
 			}
 		}
-		if strings.Contains(candidate, "://") {
+		if scheme := leadingURLScheme(candidate); scheme != "" {
+			if scheme != "http" && scheme != "https" {
+				return fmt.Errorf("unsafe rendered URL scheme %q in argv[%d]", scheme, i)
+			}
 			h, port, _, err := scopedTargetDetails(candidate)
 			if err != nil {
 				return fmt.Errorf("unsafe rendered URL in argv[%d]: %w", i, err)
