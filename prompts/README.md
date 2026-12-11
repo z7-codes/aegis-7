@@ -6,7 +6,10 @@ the local AEGIS-7 console. No paid AI, no vendor code, no proprietary prompt cop
 ## How to use
 
 1. Put `00-master-operator.md` in OpenCode as the system / instructions prompt.
-2. Append **one** overlay file when you want that working style.
+2. Append **one** overlay file when you want that working style. During the
+   principal-pentester trial, append `overlay-principal.md` after the master
+   prompt for each authorized engagement; this is a manual experiment, not
+   session-start automation.
 3. An overlay adds a working style; it never weakens the master safety rules.
 
 ## Included overlays
@@ -14,6 +17,7 @@ the local AEGIS-7 console. No paid AI, no vendor code, no proprietary prompt cop
 | File | Source idea (public methodology only) | What it adds |
 |---|---|---|
 | `deep-reasoning.md` | Senior human operator methodology | evidence chaining, six-lens persistence, attack-path narrative, audit-ready handoffs |
+| `overlay-principal.md` | Principal pentester methodology | impact-first triage, differential checks, evidence discipline, exclusions, request economy |
 | `xbow.md` | XBOW | narrow agent swarm + coordinator |
 | `penligent.md` | Penligent | natural-language argv proposals + approval gate |
 | `redcell-github.md` | GitHub Red-Cell AI Pentester | discover → enumerate → validate → report workflow |
