@@ -114,7 +114,7 @@ func TestToolPathMatchesWindowsExecutableExtension(t *testing.T) {
 func TestStoreMigratesLegacyCustomToolsToApprovedAllowlistedEntries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	state := State{
-		Meta: Meta{Brand: Brand{Name: "AEGIS-7"}},
+		Meta: Meta{Brand: Brand{Name: "Aegis"}},
 		Tools: []*ToolDef{
 			{
 				Name: "legacy-curl", Binary: "curl", Category: "custom", Risk: "low",
@@ -137,7 +137,7 @@ func TestStoreMigratesLegacyCustomToolsToApprovedAllowlistedEntries(t *testing.T
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	store, err := NewStore(path, Brand{Name: "AEGIS-7"}, defaultTools())
+	store, err := NewStore(path, Brand{Name: "Aegis"}, defaultTools())
 	if err != nil {
 		t.Fatal(err)
 	}

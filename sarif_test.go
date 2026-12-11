@@ -17,7 +17,7 @@ func TestBuildSARIFMapsFindingsAndSeverity(t *testing.T) {
 		t.Fatalf("expected one run, got %d", len(report.Runs))
 	}
 	run := report.Runs[0]
-	if run.Tool.Driver.Name != "AEGIS-7" || run.Tool.Driver.Version != "1.2.3" {
+	if run.Tool.Driver.Name != "Aegis" || run.Tool.Driver.Version != "1.2.3" {
 		t.Fatalf("unexpected tool metadata: %#v", run.Tool.Driver)
 	}
 	if len(run.Results) != 4 {

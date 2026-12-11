@@ -205,7 +205,7 @@ func (s *Server) startAutopilot(in AutopilotConfig) (*AutopilotRun, error) {
 			rt.run.MaxRequests = in.Budget
 		}
 		if strings.TrimSpace(st.Engagement.Username) == "" {
-			st.Engagement.Username = "aegis7-autopilot"
+			st.Engagement.Username = "aegis-autopilot"
 		}
 		task := autopilotTaskFor(st, in.Target)
 		if task == nil {
@@ -666,7 +666,7 @@ func (s *Server) autopilotOracleCandidates(taskID string, cfg AutopilotConfig, a
 				}
 				probes = append(probes, struct{ url, payload string }{u, ""})
 			case "oracle-reflection", "oracle-reflected-xss", "oracle-xss-reflected":
-				canary := "aegis7_" + autopilotScopeHash([]string{u, taskID, oid})[:8]
+				canary := "aegis_" + autopilotScopeHash([]string{u, taskID, oid})[:8]
 				for _, pn := range paramNames {
 					probe := u
 					if strings.Contains(u, "?") {
@@ -804,7 +804,7 @@ func (s *Server) autopilotReflectionCandidates(taskID string, cfg AutopilotConfi
 		if host := hostFromValue(u); host == "" || !hostInScope(host, cfg.Scope, exclusions) {
 			continue
 		}
-		canary := "aegis7_" + autopilotScopeHash([]string{u, taskID})[:8]
+		canary := "aegis_" + autopilotScopeHash([]string{u, taskID})[:8]
 		for _, pn := range paramNames {
 			probe := u
 			if strings.Contains(u, "?") {

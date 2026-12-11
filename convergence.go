@@ -130,7 +130,7 @@ type ConvergenceVerdict struct {
 }
 
 // ConvergenceReport is the complete deterministic report emitted by the
-// `aegis-7 convergence` command and the read-only API route.
+// `aegis convergence` command and the read-only API route.
 type ConvergenceReport struct {
 	SchemaVersion int                   `json:"schema_version"`
 	GeneratedAt   time.Time             `json:"generated_at"`
@@ -383,7 +383,7 @@ func writeConvergenceJSON(w io.Writer, r ConvergenceReport) error {
 
 func writeConvergenceMarkdown(w io.Writer, r ConvergenceReport) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# AEGIS-7 convergence map\n\n")
+	fmt.Fprintf(&b, "# Aegis convergence map\n\n")
 	fmt.Fprintf(&b, "- Generated: %s\n", r.GeneratedAt.Format(time.RFC3339))
 	fmt.Fprintf(&b, "- Positioning: %s\n", r.Positioning)
 	fmt.Fprintf(&b, "- Verdict: `%s` — %s\n", r.Verdict.Status, r.Verdict.Reason)
@@ -469,7 +469,7 @@ func runConvergenceCLI(args []string) int {
 		return cliError("write convergence report: %v", err)
 	}
 	if path != "" {
-		fmt.Fprintf(os.Stderr, "aegis-7: wrote convergence report to %s\n", path)
+		fmt.Fprintf(os.Stderr, "Aegis: wrote convergence report to %s\n", path)
 	}
 	return 0
 }

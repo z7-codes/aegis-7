@@ -32,7 +32,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // rateGate keeps outbound tool calls inside the program's request budget.
-// AEGIS-7 tool templates issue one request per call, so throttling calls is
+// Aegis tool templates issue one request per call, so throttling calls is
 // equivalent to throttling requests for the identified HTTP tools.
 type rateGate struct {
 	mu   sync.Mutex
@@ -58,10 +58,10 @@ func newServer(s *Store, static http.Handler, vault *CredentialVault) *Server {
 	_ = srv
 
 	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "AEGIS-7", "version": versionValue(loadBrand()), "footer": "Built for Z7"})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "app": "Aegis", "version": versionValue(loadBrand()), "footer": "Aegis"})
 	})
 	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]any{"name": "AEGIS-7", "version": versionValue(loadBrand()), "go": runtime.Version(), "platform": runtime.GOOS + "/" + runtime.GOARCH})
+		writeJSON(w, http.StatusOK, map[string]any{"name": "Aegis", "version": versionValue(loadBrand()), "go": runtime.Version(), "platform": runtime.GOOS + "/" + runtime.GOARCH})
 	})
 	mux.HandleFunc("GET /api/doctor", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, doctorReport(s.path))
@@ -386,7 +386,7 @@ func (s *Server) applyPreset(w http.ResponseWriter, r *http.Request) {
 			task.UpdatedAt = now()
 		}
 		if eng.Notes != "" && (len(task.Notes) == 0 || task.Notes[len(task.Notes)-1].Body != eng.Notes) {
-			task.Notes = append(task.Notes, Note{ID: newID("note"), Author: "aegis-7", Kind: "research", Body: eng.Notes, At: now()})
+			task.Notes = append(task.Notes, Note{ID: newID("note"), Author: "Aegis", Kind: "research", Body: eng.Notes, At: now()})
 		}
 		taskID = task.ID
 		logLocked(st, "INFO", "engagement", fmt.Sprintf("preset applied: %s (%d scope rules, %d exclusions)", eng.Program, len(eng.Scope), len(eng.Exclusions)))
@@ -886,7 +886,7 @@ func (s *Server) queueProposal(taskID, tool string, params map[string]string, ra
 		Title:  "Execute " + tool,
 		Action: strings.Join(argv, " "),
 		Risk:   toolCopy.Risk, Rationale: safeRationale,
-		RequestedBy: "aegis-7", Status: "pending", RequestedAt: now(),
+		RequestedBy: "Aegis", Status: "pending", RequestedAt: now(),
 	}
 	call.ApprovalID = approval.ID
 
@@ -1627,7 +1627,7 @@ func (s *Server) exportFindingsSARIF(w http.ResponseWriter, r *http.Request) {
 	brand := st.Meta.Brand
 	s.store.mu.RUnlock()
 
-	w.Header().Set("Content-Disposition", `attachment; filename="aegis7-findings.sarif.json"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="aegis-findings.sarif.json"`)
 	writeJSON(w, http.StatusOK, buildSARIF(findings, versionValue(brand)))
 }
 

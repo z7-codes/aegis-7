@@ -16,7 +16,7 @@ CLI tools, and anything requiring a non-loopback deployment without a proxy.
 
 ## Known exposure
 
-AEGIS-7 has no built-in authentication. A non-loopback `-addr` is a documented
+Aegis has no built-in authentication. A non-loopback `-addr` is a documented
 exposure, not a vulnerability.
 
 ## Response

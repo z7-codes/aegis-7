@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/logo/favicon.svg" width="72" alt="AEGIS-7">
+  <img src="assets/logo/favicon.svg" width="72" alt="Aegis">
 </p>
 
-<h1 align="center">AEGIS-7</h1>
+<h1 align="center">Aegis</h1>
 
 <p align="center">
   <strong>Self-hosted penetration testing operator console.</strong><br>
@@ -18,7 +18,7 @@
 
 ---
 
-AEGIS-7 is a local operator cockpit for authorized security work. It does not
+Aegis is a local operator cockpit for authorized security work. It does not
 replace your judgement and it does not autonomously attack anything. It gives one
 place to plan scoped work, orchestrate the Linux CLI tools you already have,
 capture browser evidence, map assets, gate every impactful command behind a human
@@ -46,9 +46,9 @@ AI dependency.
 git clone https://github.com/z7-codes/aegis-7.git
 cd aegis-7
 chmod +x install.sh
-./install.sh                       # builds to ~/.local/bin/aegis-7
-~/.local/bin/aegis-7 doctor        # local health check (tools/state/vault)
-~/.local/bin/aegis-7 -addr 127.0.0.1:8787
+./install.sh                       # builds to ~/.local/bin/aegis
+~/.local/bin/aegis doctor          # local health check (tools/state/vault)
+~/.local/bin/aegis -addr 127.0.0.1:8787
 ```
 
 Open `http://127.0.0.1:8787`.
@@ -62,7 +62,7 @@ docker compose up --build -d
 
 Cross-compile for Windows and macOS from Linux with `make cross` (outputs to `dist/`).
 
-Requires Go 1.22+ and the CLI tools you intend to use. AEGIS-7 scans `PATH` at
+Requires Go 1.22+ and the CLI tools you intend to use. Aegis scans `PATH` at
 startup and marks each registered tool **DETECTED** or **MISSING**; missing tools
 are never guessed around.
 
@@ -82,8 +82,8 @@ are never guessed around.
 | Authenticated testing via credential vault | `/api/auth`, session and bearer tools |
 | Any Linux PATH tool via argv template | Tools Registry |
 | Local duplicate reduction by fingerprint | Findings, report generation |
-| Deterministic capability-convergence map with evidence-gated verdict | `aegis-7 convergence`, `GET /api/convergence` |
-| Deterministic combo planner with approval-only proposal queue | `aegis-7 combo`, `POST /api/combo/plan` |
+| Deterministic capability-convergence map with evidence-gated verdict | `aegis convergence`, `GET /api/convergence` |
+| Deterministic combo planner with approval-only proposal queue | `aegis combo`, `POST /api/combo/plan` |
 
 ## Safety model
 
@@ -150,7 +150,7 @@ stdout/stderr captured → assets ingested → note written → log recorded
 
 ### Convergence map
 
-`aegis-7 convergence --format md|json [--out FILE] [--pilot FILE]` emits a
+`aegis convergence --format md|json [--out FILE] [--pilot FILE]` emits a
 deterministic, local-only map of the workflows covered by offensive-security
 tools, the Aegis controls that own those workflows, and safe combo sequences.
 No external tool is contacted or executed. The verdict stays `GATED` unless a
@@ -160,7 +160,7 @@ is available read-only at `GET /api/convergence`.
 
 ### Combo planner
 
-`aegis-7 combo --scope FILE --target VALUE [--username NAME] [--engagement STATE]
+`aegis combo --scope FILE --target VALUE [--username NAME] [--engagement STATE]
 [--format md|json] [--out FILE]` builds a deterministic plan from a scope and
 target. Every step is an argv array, scope-checked, phase-tagged, and marked
 `approval_required: true`; no command is executed. Add `--queue --data STATE` to
@@ -181,7 +181,7 @@ behavior stays unchanged.
 CLI:
 
 ```bash
-aegis-7 autopilot --target http://127.0.0.1:8888 --scope scope.txt --budget 20 --max-minutes 20
+aegis autopilot --target http://127.0.0.1:8888 --scope scope.txt --budget 20 --max-minutes 20
 ```
 
 API: `POST /api/autopilot/start`, `POST /api/autopilot/stop`, `GET /api/autopilot/status`.
@@ -203,7 +203,7 @@ over REST. See [`docs/API.md`](docs/API.md).
 3. In the console's **Tools Registry**, click **Copy extension token**.
 4. In the extension popup, set the console URL, paste the token, optionally set
    a task ID, and Save.
-5. Browse your authorized target and use the DevTools **AEGIS-7** panel.
+5. Browse your authorized target and use the DevTools **Aegis** panel.
 
 The token authorizes traffic uploads to the local console. Keep it private;
 uploads are accepted only from the extension's traffic endpoint. Bodies are
@@ -255,5 +255,5 @@ MIT — see [`LICENSE`](LICENSE).
 ---
 
 <p align="center">
-  <img src="assets/logo/favicon.svg" width="16" alt="AEGIS-7"> &nbsp;<sub><strong>AEGIS-7</strong> · Built for Z7 · MIT</sub>
+  <img src="assets/logo/favicon.svg" width="16" alt="Aegis"> &nbsp;<sub><strong>Aegis</strong> · MIT</sub>
 </p>

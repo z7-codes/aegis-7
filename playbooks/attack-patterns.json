@@ -298,7 +298,7 @@
           "tool": "git-status-path",
           "params": {"path": "{path}"},
           "rationale": "Inspect an authorized local repository path read-only before reviewing its workflow and configuration files.",
-          "expected": "Repository path resolves locally and remains unchanged by AEGIS-7.",
+          "expected": "Repository path resolves locally and remains unchanged by Aegis.",
           "requires": "Only an explicit local path from task scope.",
           "score": 4
         }

@@ -278,7 +278,7 @@ func TestQueueHuntAdviceRequiresHumanApproval(t *testing.T) {
 		ResponseBody:    `{"id":1}`, At: now(),
 	})
 	path := filepath.Join(t.TempDir(), "state.json")
-	store, err := NewStore(path, Brand{Name: "AEGIS-7"}, st.Tools)
+	store, err := NewStore(path, Brand{Name: "Aegis"}, st.Tools)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +443,7 @@ func TestQueueHuntAdviceDoesNotConsumeUnrunCandidates(t *testing.T) {
 			ResponseBody:    `{"data":{"__schema":{}}}`, At: now()},
 	}
 	path := filepath.Join(t.TempDir(), "state.json")
-	store, err := NewStore(path, Brand{Name: "AEGIS-7"}, st.Tools)
+	store, err := NewStore(path, Brand{Name: "Aegis"}, st.Tools)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -587,7 +587,7 @@ func TestHuntAdviceExplainsMissingUsername(t *testing.T) {
 func TestHuntHostHeaderRequiresExplicitAllowFlag(t *testing.T) {
 	st, task := huntTestState(t, "lab.example.test", nil)
 	path := filepath.Join(t.TempDir(), "state.json")
-	store, err := NewStore(path, Brand{Name: "AEGIS-7"}, st.Tools)
+	store, err := NewStore(path, Brand{Name: "Aegis"}, st.Tools)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,8 +1,8 @@
 services:
-  aegis-7:
+  aegis:
     build: .
-    image: aegis-7:local
-    container_name: aegis-7
+    image: aegis:local
+    container_name: aegis
     ports:
       - "127.0.0.1:8787:8787"
     volumes:

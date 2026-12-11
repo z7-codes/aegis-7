@@ -1,4 +1,4 @@
-# Aegis-7 M2 results — authz surface map + identity differential
+# Aegis M2 results — authz surface map + identity differential
 
 **Measurement date:** 2026-11-28 (UTC)<br>
 **Measured build:** branch `m2`, M1.5 ancestor `25cab60`, M2 changes uncommitted at measurement time<br>
@@ -8,11 +8,11 @@
 
 ```sh
 # hardened, with disposable lab identities and explicit lab-only write permission
-./aegis-7 bench --suite hardened --runs 3 --seed 1337 --profile safe \
+./aegis bench --suite hardened --runs 3 --seed 1337 --profile safe \
   --provision --allow-state-change --out bench/20261128T111059Z/
 
 # easy regression, no provisioning, no state changes
-./aegis-7 bench --suite easy --runs 3 --seed 1337 --profile safe \
+./aegis bench --suite easy --runs 3 --seed 1337 --profile safe \
   --out bench/20261128T111136Z/
 ```
 
@@ -156,7 +156,7 @@ The comparator is heuristic and deliberately conservative. It does **not** prove
 9. **Surface map is evidence-only.** No blind crawling. If captured traffic, DOM, bundles, source maps, OpenAPI, introspection, forms or notes do not expose a route, no differential is attempted for it.
 10. **Scope gate is the only egress path.** Relative bundle/DOM literals use `http://surface.invalid` for planning only; replay is rejected unless the resolved target is in scope.
 11. **Lab fidelity is bounded.** Hardened SQLi, SSRF and LFI use deterministic in-memory markers; they do not query a real database, dial a supplied URL or read a filesystem path.
-12. **No competitor comparison is claimed.** XBOW, NodeZero, Pentera and similar products were not run. These numbers describe Aegis-7 measurements only.
+12. **No competitor comparison is claimed.** XBOW, NodeZero, Pentera and similar products were not run. These numbers describe Aegis measurements only.
 
 ## Reproduce and verify
 
@@ -166,9 +166,9 @@ go vet ./...
 go test -race ./...
 make build
 docker compose -f lab/docker-compose.yml config --quiet
-./aegis-7 bench --suite hardened --runs 3 --seed 1337 --profile safe \
+./aegis bench --suite hardened --runs 3 --seed 1337 --profile safe \
   --provision --allow-state-change --out bench/<hardened timestamp>/
-./aegis-7 bench --suite easy --runs 3 --seed 1337 --profile safe \
+./aegis bench --suite easy --runs 3 --seed 1337 --profile safe \
   --out bench/<easy timestamp>/
 ```
 

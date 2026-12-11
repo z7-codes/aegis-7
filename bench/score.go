@@ -372,7 +372,7 @@ func WriteScoreMarkdown(path string, s Score) error {
 		return err
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "# Aegis-7 benchmark score — %s\n\n", s.Suite)
+	fmt.Fprintf(&b, "# Aegis benchmark score — %s\n\n", s.Suite)
 	fmt.Fprintf(&b, "- Measured: %s\n", s.MeasuredAt.Format(time.RFC3339))
 	fmt.Fprintf(&b, "- Suite: %s\n", s.Suite)
 	fmt.Fprintf(&b, "- Runs: %d\n", s.Runs)
@@ -509,7 +509,7 @@ func WriteAcceptability(path string, runs []RunResult, expectations []Expectatio
 		return err
 	}
 	var b strings.Builder
-	b.WriteString("# Aegis-7 acceptability sample\n\n")
+	b.WriteString("# Aegis acceptability sample\n\n")
 	fmt.Fprintf(&b, "Accepted / verified: %d/%d (score %.3f)\n\n", a.Accepted, a.Verified, a.Score)
 	b.WriteString("The triager slot is intentionally blank. The runner cannot accept a finding; a human must choose `accept`, `needs-more`, or `reject`.\n\n")
 	if a.Verified == 0 {

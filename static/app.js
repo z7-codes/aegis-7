@@ -1,4 +1,4 @@
-/* AEGIS-7 operator console — vanilla JS, no build step. */
+/* Aegis operator console — vanilla JS, no build step. */
 const $ = (s, root = document) => root.querySelector(s);
 const $$ = (s, root = document) => Array.from(root.querySelectorAll(s));
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -113,14 +113,14 @@ function initAmbient() {
     }
   } catch (error) {
     document.documentElement.classList.add('ambient-fallback');
-    console.warn('AEGIS ambient background unavailable:', error);
+    console.warn('Aegis ambient background unavailable:', error);
     return;
   }
 
   const buffer = gl.createBuffer();
   if (!buffer) {
     document.documentElement.classList.add('ambient-fallback');
-    console.warn('AEGIS ambient background unavailable: unable to allocate vertex buffer');
+    console.warn('Aegis ambient background unavailable: unable to allocate vertex buffer');
     return;
   }
   gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
@@ -232,7 +232,7 @@ function initPanelDepth() {
 
 let S = { meta:{brand:{}}, targets:[], tasks:[], findings:[], assets:[], traffic:[], agents:[], logs:[], tools:[], approvals:[] };
 let sessionToken = '';
-let H = { taskId:'', limit:'1', advice:null, triage:null, playbooks:null,
+let H = { taskId:'', limit:'1', advice:null, triage:null, playbooks:null, advising:false,
           form:{observation:'', evidence:'', url:'', host:'', createDraft:false} };
 let view = 'overview', selTask = null, selFinding = null, selTraffic = null, taskTab = 'notes';
 let hiddenTypes = new Set();
@@ -337,9 +337,9 @@ async function load() {
 function brandSetup() {
   const b = S.meta?.brand || {};
   const ver = S._version ? ` ${S._version}` : (b.version ? ` ${b.version}` : '');
-  const name = b.name || 'AEGIS-7';
+  const name = b.name || 'Aegis';
   const tag = b.tagline || 'Operator Console';
-  const foot = b.footer || 'Built for Z7';
+  const foot = b.footer || 'Local · Human approved';
   document.title = `${name} · Operator Console`;
   $('#brandName').textContent = name;
   $('#brandTag').textContent = tag;
@@ -692,7 +692,7 @@ function noteModal(taskId) {
 
 function proposeModal(task) {
   const tools = (S.tools||[]).filter(t=>t.enabled!==false);
-  modal('Propose a command — approval required', `<p class="hint">Nothing is executed here. AEGIS-7 builds an argv array, checks scope and forbidden patterns, then queues a human decision.</p>
+  modal('Propose a command — approval required', `<p class="hint">Nothing is executed here. Aegis builds an argv array, checks scope and forbidden patterns, then queues a human decision.</p>
     <div class="form-grid">
       <label>Tool<select id="pTool">${tools.map(t=>`<option value="${esc(t.name)}">${esc(t.name)} · ${esc(t.category)} · ${esc(t.risk)} ${t.detected?'':'[not installed]'}</option>`).join('')}</select></label>
       <label>Domain (in scope)<input id="pDomain" placeholder="${esc((task.scope||[])[0]||'')}"></label>
@@ -884,13 +884,21 @@ function renderHunt() {
 
   const box = $('#huntAdvice');
   const c = H.advice?.recommendation;
-  if (!H.advice) {
-    box.innerHTML = '<div class="advisor-message"><span class="advisor-message-mark">A</span><div><div class="advisor-message-label">AEGIS · READY</div><div class="advisor-message-copy">No advice loaded yet. Choose a task and ask for one carefully scoped next move.</div></div></div>';
+  const adviseButton = $('#huntAdviseBtn');
+  if (adviseButton) {
+    adviseButton.disabled = H.advising;
+    adviseButton.textContent = H.advising ? 'Reviewing evidence…' : 'Get next move';
+  }
+  box.setAttribute('aria-busy', String(H.advising));
+  if (H.advising) {
+    box.innerHTML = '<div class="advisor-message advisor-thinking"><span class="advisor-message-mark" aria-hidden="true"><span class="thinking-bars"><i></i><i></i><i></i><i></i></span></span><div><div class="advisor-message-label">Aegis · REVIEWING EVIDENCE</div><div class="advisor-message-copy">Checking task scope, observed surfaces, prior tests, and safety constraints before forming a proposal.</div><div class="thinking-context"><span>Scope</span><span>Evidence</span><span>Safety</span></div></div></div>';
+  } else if (!H.advice) {
+    box.innerHTML = '<div class="advisor-message"><span class="advisor-message-mark">A</span><div><div class="advisor-message-label">Aegis · READY</div><div class="advisor-message-copy">No advice loaded yet. Choose a task and ask for one carefully scoped next move.</div></div></div>';
   } else if (!c) {
-    box.innerHTML = `<div class="advisor-message"><span class="advisor-message-mark">A</span><div><div class="advisor-message-label">AEGIS · REVIEW COMPLETE</div><div class="advisor-message-copy">No safe untested step found. Reviewed ${H.advice.evidenceReviewed?.surfaces || 0} surfaces · ${H.advice.skippedDuplicate || 0} already tested · ${H.advice.skippedUnsafe || 0} blocked by scope policy.</div></div></div>`;
+    box.innerHTML = `<div class="advisor-message"><span class="advisor-message-mark">A</span><div><div class="advisor-message-label">Aegis · REVIEW COMPLETE</div><div class="advisor-message-copy">No safe untested step found. Reviewed ${H.advice.evidenceReviewed?.surfaces || 0} surfaces · ${H.advice.skippedDuplicate || 0} already tested · ${H.advice.skippedUnsafe || 0} blocked by scope policy.</div></div></div>`;
   } else {
     const field = (label, val) => `<div class="field"><div class="muted">${label}</div><div class="nbody" style="white-space:pre-wrap">${esc(val) || '—'}</div></div>`;
-    box.innerHTML = `<div class="advisor-message"><span class="advisor-message-mark">A</span><div class="advisor-reply"><div class="advisor-message-label">AEGIS · NEXT MOVE</div><div class="advisor-message-copy">Based on the evidence reviewed, this is the next scoped check to consider.</div></div></div>
+    box.innerHTML = `<div class="advisor-message"><span class="advisor-message-mark">A</span><div class="advisor-reply"><div class="advisor-message-label">Aegis · NEXT MOVE</div><div class="advisor-message-copy">Based on the evidence reviewed, this is the next scoped check to consider.</div></div></div>
       <div class="detail-head"><h2>${tag('NEXT', 'ok')} ${esc(c.patternName)}</h2>
       <div class="meta"><span>${tag(c.tool, c.toolDetected ? 'ok' : '')}</span><span>${esc(short(c.surface, 90))}</span><span>${(c.hints || []).map(h => tag(h, 'info')).join(' ')}</span><span>score ${esc(c.score)}</span></div></div>
       <div class="detail-body">
@@ -927,13 +935,20 @@ function renderHunt() {
 }
 
 async function huntAdvise() {
+  if (H.advising) return;
+  H.advising = true;
+  H.advice = null;
   try {
     H.taskId = $('#huntTask').value;
     H.limit = $('#huntLimit').value;
-    H.advice = await api('/api/hunt/advice?taskId=' + encodeURIComponent(H.taskId) + '&limit=' + H.limit);
     renderHunt();
+    H.advice = await api('/api/hunt/advice?taskId=' + encodeURIComponent(H.taskId) + '&limit=' + H.limit);
     toast(H.advice.recommendation ? 'Next move ready — still needs approval' : 'No safe next step found');
   } catch (e) { toast(e.message, true); }
+  finally {
+    H.advising = false;
+    renderHunt();
+  }
 }
 
 async function huntQueue() {
@@ -1053,7 +1068,7 @@ async function reportModal(id) {
     $('#rDownload').onclick = () => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([r.markdown],{type:'text/markdown'}));
-      a.download = 'aegis7-report-'+id+'.md'; a.click(); URL.revokeObjectURL(a.href);
+      a.download = 'aegis-report-'+id+'.md'; a.click(); URL.revokeObjectURL(a.href);
     };
   } catch(e){ toast(e.message,true); }
 }
@@ -1066,7 +1081,7 @@ async function exportFindingEvidence(id) {
     const link = document.createElement('a');
     const safeID = String(id).replace(/[^A-Za-z0-9._-]/g, '_') || 'finding';
     link.href = objectURL;
-    link.download = `aegis7-evidence-${safeID}.json`;
+    link.download = `aegis-evidence-${safeID}.json`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -1084,7 +1099,7 @@ async function exportFindingsSARIF() {
     const objectURL = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = objectURL;
-    link.download = 'aegis7-findings.sarif.json';
+    link.download = 'aegis-findings.sarif.json';
     document.body.appendChild(link);
     link.click();
     link.remove();

@@ -1,4 +1,4 @@
-/* AEGIS-7 DevTools capture panel. MV3: chrome.devtools.network. */
+/* Aegis DevTools capture panel. MV3: chrome.devtools.network. */
 const $ = s => document.querySelector(s);
 const DEFAULT_BASE = 'http://127.0.0.1:8787';
 
@@ -47,7 +47,7 @@ function headersToObject(headers) {
 
 function clip(str, n) {
   if (!str) return '';
-  return str.length > n ? str.slice(0, n) + '\n… [truncated by AEGIS-7]' : str;
+  return str.length > n ? str.slice(0, n) + '\n… [truncated by Aegis]' : str;
 }
 
 function buildEntry(req) {
@@ -67,7 +67,7 @@ function buildEntry(req) {
     responseHeaders: headersToObject(response.headers),
     requestBody: clip(body, cfg.maxBody),
     responseBody: '',
-    source: 'aegis7-devtools',
+    source: 'aegis-devtools',
     taskId: cfg.taskId || undefined,
     at: new Date().toISOString(),
   };

@@ -14,7 +14,7 @@ import (
 func modeTestServer(t *testing.T) (http.Handler, string) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "state.json")
-	store, err := NewStore(path, Brand{Name: "AEGIS-7"}, defaultTools())
+	store, err := NewStore(path, Brand{Name: "Aegis"}, defaultTools())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func modeRequest(t *testing.T, srv http.Handler, method, path, body string) *htt
 
 func TestEngagementModeDefaultsManual(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	store, err := NewStore(path, Brand{Name: "AEGIS-7"}, defaultTools())
+	store, err := NewStore(path, Brand{Name: "Aegis"}, defaultTools())
 	if err != nil {
 		t.Fatal(err)
 	}

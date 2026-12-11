@@ -313,7 +313,7 @@ func NewStore(path string, brand Brand, tools []*ToolDef) (*Store, error) {
 		},
 	}
 	s.ensureDefaults(tools)
-	logLocked(s.data, "INFO", "core", "AEGIS-7 state initialized")
+	logLocked(s.data, "INFO", "core", "Aegis state initialized")
 	if err := s.saveLocked(); err != nil {
 		return nil, err
 	}

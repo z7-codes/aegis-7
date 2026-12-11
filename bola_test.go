@@ -21,7 +21,7 @@ func fakeJWT(claims map[string]any) string {
 func newBOLATestServer(t *testing.T, primaryTok, secondaryTok string, handler http.HandlerFunc) (*Server, *httptest.Server) {
 	t.Helper()
 	dir := t.TempDir()
-	store, err := NewStore(filepath.Join(dir, "state.json"), Brand{Name: "AEGIS-7"}, defaultTools())
+	store, err := NewStore(filepath.Join(dir, "state.json"), Brand{Name: "Aegis"}, defaultTools())
 	if err != nil {
 		t.Fatal(err)
 	}

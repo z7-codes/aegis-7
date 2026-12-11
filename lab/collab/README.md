@@ -11,7 +11,7 @@ The collaborator has two parts:
 
 ```sh
 # Host-side HTTP listener (fixed port expected by the hardened lab callback)
-./aegis-7 collab --out lab/collab/run --listen 0.0.0.0:8083 --dns-mode off
+./aegis collab --out lab/collab/run --listen 0.0.0.0:8083 --dns-mode off
 
 # DNS-only compose service (started with the lab)
 docker compose --file lab/docker-compose.yml up -d collab

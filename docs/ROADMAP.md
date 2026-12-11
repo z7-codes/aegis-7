@@ -1,10 +1,10 @@
-# AEGIS-7 Roadmap
+# Aegis Roadmap
 
 Owner plan. This is an engineering roadmap, not marketing.
 
 ## North star
 
-AEGIS-7 wins as the **local, evidence-first, operator-controlled** pentest cockpit.
+Aegis is a **local, evidence-first, operator-controlled** security assessment cockpit.
 
 It should be the safest way to run serious authorized security work:
 - deterministic evidence over AI claims
@@ -12,11 +12,11 @@ It should be the safest way to run serious authorized security work:
 - zero telemetry, single binary, one state file
 - composable with the Linux tools and local models an operator already trusts
 
-AEGIS-7 does **not** compete by promising unauthorized autonomy. It competes by being trustworthy, replayable, and fast.
+Aegis does **not** compete by promising unauthorized autonomy. It is designed to be trustworthy, replayable, and clear.
 
 ## Positioning (honest)
 
-| Tool class | Examples | Their strength | AEGIS-7 edge | AEGIS-7 gap to close |
+| Tool class | Examples | Their strength | Aegis strength | Aegis gap to close |
 | --- | --- | --- | --- | --- |
 | Commercial autonomous pentest platforms | XBOW, Horizon3 NodeZero, Pentera, RunSybil | Scale, managed infra, continuous attack paths, enterprise reporting | Local-first, no data egress, auditable evidence, deterministic replay, zero vendor lock-in | Attack-graph depth, integrations (Jira/Slack/CI), RBAC/SSO, managed scheduling |
 | Agentic LLM pentest projects | PentestGPT, Pentagi, Strix, Shannon, HexStrike | Fast ideation, flexible agent loops, community prompts | Hard safety gates, measured budget, evidence oracles, reproducible runs, Go binary | Local-model planner UX, richer playbooks, browser agent, memory across engagements |
@@ -53,7 +53,7 @@ AEGIS-7 does **not** compete by promising unauthorized autonomy. It competes by 
 - [ ] Signed run manifest (inputs, tool versions, scope hash, timestamps).
 
 ### P1 — Operator workflow (next)
-- [x] `aegis-7 doctor` and `GET /api/doctor` (tool detection, state/vault health, config warnings).
+- [x] `aegis doctor` and `GET /api/doctor` (tool detection, state/vault health, config warnings).
 - [x] Evidence pack export: downloadable JSON with finding, linked task, bounded traffic, and Markdown report.
 - [x] SARIF 2.1.0 findings export.
 - [ ] JSONL / DefectDojo-compatible export.

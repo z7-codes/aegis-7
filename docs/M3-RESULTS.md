@@ -1,4 +1,4 @@
-# Aegis-7 M3 / M3.5 / M3.6 results — injection/reflection, real OOB evidence, external BOLA, and the full hardened suite
+# Aegis M3 / M3.5 / M3.6 results — injection/reflection, real OOB evidence, external BOLA, and the full hardened suite
 
 **Measurement date:** 2026-11-28 (UTC)<br>
 **Measured build:** branch `m3`, on top of the six brand/CI commits (`60892aa`); M3.6 changes measured before commit<br>
@@ -20,13 +20,13 @@ docker compose -f lab/docker-compose.yml up -d --build
 docker restart aegis7-lab-hardened
 
 # Hardened: disposable identities, lab-only write permission, target callbacks.
-./aegis-7 bench --suite hardened --runs 3 --seed 1337 --profile safe \
+./aegis bench --suite hardened --runs 3 --seed 1337 --profile safe \
   --no-boot --keep-up --provision --allow-state-change \
   --out bench/m36-hardened-final-20261128T193727Z/
 
 # Easy: same policy; resets hardened identity state and provisions live crAPI refs.
 docker restart aegis7-lab-hardened
-./aegis-7 bench --suite easy --runs 3 --seed 1337 --profile safe \
+./aegis bench --suite easy --runs 3 --seed 1337 --profile safe \
   --no-boot --keep-up --provision --allow-state-change \
   --out bench/m35-easy-final-20261128T140000Z/
 ```

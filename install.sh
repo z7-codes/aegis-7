@@ -3,10 +3,12 @@ set -euo pipefail
 
 AEGIS_VERSION="1.2.0"
 INSTALL_DIR="${HOME}/.local/bin"
+STATE_DIR="${HOME}/.local/share/aegis"
+LEGACY_STATE_DIR="${HOME}/.local/share/aegis-7"
 
 usage() {
   cat <<'EOF'
-AEGIS-7 installer
+Aegis installer
 
 Usage:
   ./install.sh            Build and install to ~/.local/bin (native binary)
@@ -30,7 +32,7 @@ esac
 if [ "$MODE" = "docker" ]; then
   command -v docker >/dev/null 2>&1 || { echo "docker not found" >&2; exit 1; }
   docker compose up --build -d
-  echo "AEGIS-7 running at http://127.0.0.1:8787"
+  echo "Aegis running at http://127.0.0.1:8787"
   exit 0
 fi
 
@@ -38,18 +40,32 @@ command -v go >/dev/null 2>&1 || { echo "Go 1.22+ is required (found no go binar
 
 cd "$(dirname "$0")"
 mkdir -p data
-go build -trimpath -ldflags "-s -w -X main.version=${AEGIS_VERSION}" -o aegis-7 .
+go build -trimpath -ldflags "-s -w -X main.version=${AEGIS_VERSION}" -o aegis
 
 if [ "$MODE" = "here" ]; then
-  echo "Built ./aegis-7 (AEGIS-7 v${AEGIS_VERSION})"
-  echo "Run: ./aegis-7 -addr 127.0.0.1:8787"
+  echo "Built ./aegis (Aegis v${AEGIS_VERSION})"
+  echo "Run: ./aegis -addr 127.0.0.1:8787"
   exit 0
 fi
 
+if [ -d "$LEGACY_STATE_DIR" ]; then
+  migrated=0
+  for file in state.json state.auth.json; do
+    if [ ! -e "$STATE_DIR/$file" ] && [ -f "$LEGACY_STATE_DIR/$file" ]; then
+      mkdir -p "$STATE_DIR"
+      cp -p "$LEGACY_STATE_DIR/$file" "$STATE_DIR/$file"
+      migrated=1
+    fi
+  done
+  if [ "$migrated" -eq 1 ]; then
+    echo "Migrated existing local state to $STATE_DIR"
+  fi
+fi
+
 mkdir -p "$INSTALL_DIR"
-install -m 0755 aegis-7 "$INSTALL_DIR/aegis-7"
-echo "Installed: $INSTALL_DIR/aegis-7"
+install -m 0755 aegis "$INSTALL_DIR/aegis"
+echo "Installed: $INSTALL_DIR/aegis"
 echo
 echo "Start it:"
-echo "  $INSTALL_DIR/aegis-7 -addr 127.0.0.1:8787 -data \"\${HOME}/.local/share/aegis-7/state.json\""
+echo "  $INSTALL_DIR/aegis -addr 127.0.0.1:8787 -data \"$STATE_DIR/state.json\""
 echo "Then open http://127.0.0.1:8787"

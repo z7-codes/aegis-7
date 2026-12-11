@@ -1,6 +1,6 @@
 .PHONY: build run docker-up cross clean fmt vet lint test check
 
-BINARY := aegis-7
+BINARY := aegis
 VERSION := 1.2.0
 
 build:

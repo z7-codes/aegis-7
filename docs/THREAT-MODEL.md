@@ -1,6 +1,6 @@
 # Threat model
 
-## What AEGIS-7 protects against
+## What Aegis protects against
 
 **Command construction.** argv arrays with per-parameter validation: header names
 matched against `^[A-Za-z0-9][A-Za-z0-9-]*$`, CRLF and NUL rejected, curl `@file`

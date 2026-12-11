@@ -3,10 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="AEGIS-7 is a local-first operator console for authorized, evidence-driven security work.">
-  <meta name="color-scheme" content="light dark">
+  <meta name="description" content="Aegis is a local-first operator console for authorized, evidence-driven security work.">
+  <meta name="color-scheme" content="dark light">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <title>AEGIS-7 · Operator Console</title>
+  <title>Aegis · Operator Console</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -14,11 +14,11 @@
 <div id="app">
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-mark" aria-label="AEGIS-7 mark">
-        <img src="/favicon.svg" width="26" height="26" alt="AEGIS-7">
+      <div class="brand-mark" aria-label="Aegis shield mark">
+        <img src="/favicon.svg" width="26" height="26" alt="Aegis">
       </div>
       <div>
-        <div class="brand-name" id="brandName">AEGIS-7</div>
+        <div class="brand-name" id="brandName">Aegis</div>
         <div class="brand-tag" id="brandTag">Operator Console</div>
       </div>
     </div>
@@ -46,7 +46,7 @@
 
     <div class="sidebar-foot">
       <div class="scope-note">SCOPE LOCK · HITL ONLY</div>
-      <div class="footer-mini" id="footerMini">Built for Z7</div>
+      <div class="footer-mini" id="footerMini">Local · Human approved</div>
     </div>
   </aside>
 
@@ -81,7 +81,7 @@
 
       <!-- OVERVIEW -->
       <section class="view active" data-view="overview">
-        <section class="command-hero" aria-label="AEGIS-7 operator command center">
+        <section class="command-hero" aria-label="Aegis operator command center">
           <div class="hero-copy">
             <div class="eyebrow"><span class="eyebrow-pulse"></span> LOCAL INTELLIGENCE · SCOPE LOCKED</div>
             <h2>Security work,<br><span>grounded in evidence.</span></h2>
@@ -98,9 +98,9 @@
             <div class="hero-orbit orbit-inner"></div>
             <div class="hero-core"><img src="/favicon.svg" width="54" height="54" alt=""></div>
             <span class="core-node node-a"></span><span class="core-node node-b"></span><span class="core-node node-c"></span>
-            <div class="core-caption"><span class="core-live-dot"></span> AEGIS CORE <span class="core-caption-line"></span> LOCAL</div>
+            <div class="core-caption"><span class="core-live-dot"></span> Aegis Core <span class="core-caption-line"></span> LOCAL</div>
           </div>
-          <div class="hero-index">AEGIS <span>—</span> 07</div>
+          <div class="hero-index">LOCAL <span>·</span> NO TELEMETRY</div>
         </section>
         <div class="stats" id="stats"></div>
         <div class="data-graphics" id="dataGraphics">
@@ -220,7 +220,7 @@
       <section class="view" data-view="hunt">
         <div class="advisor-intro">
           <div class="advisor-mark"><span></span><span></span><span></span><span></span></div>
-          <div><div class="eyebrow">AEGIS INTELLIGENCE · OPERATOR ASSIST</div><h2>Let’s reason from what you know.</h2><p>Choose an assessment context. I’ll surface a single evidence-backed next move—never execute it without your approval.</p></div>
+          <div><div class="eyebrow">Aegis Intelligence · Operator Assist</div><h2>Let’s reason from what you know.</h2><p>Choose an assessment context. I’ll surface a single evidence-backed next move—never execute it without your approval.</p></div>
         </div>
         <div class="panel form-panel advisor-panel">
           <div class="panel-head"><h3>Continue the investigation</h3><span class="pill gray">PROPOSE · REVIEW · APPROVE</span></div>
@@ -233,7 +233,7 @@
             <button class="btn" id="huntQueueBtn">Queue top move for approval</button>
             <button class="btn" id="huntPlaybooksBtn">Load playbooks</button>
           </div>
-          <div id="huntAdvice" class="advisor-response"><div class="advisor-message"><span class="advisor-message-mark">A</span><div><div class="advisor-message-label">AEGIS · READY</div><div class="advisor-message-copy">No advice loaded yet. Choose a task and ask for one carefully scoped next move.</div></div></div></div>
+          <div id="huntAdvice" class="advisor-response" aria-live="polite" aria-busy="false"><div class="advisor-message"><span class="advisor-message-mark">A</span><div><div class="advisor-message-label">Aegis · READY</div><div class="advisor-message-copy">No advice loaded yet. Choose a task and ask for one carefully scoped next move.</div></div></div></div>
         </div>
         <div class="panel form-panel">
           <div class="panel-head"><h3>Impact / finding triage</h3><span class="muted">Candidates stay unvalidated; originality remains unknown</span></div>
@@ -285,7 +285,7 @@
             <label>API key env var (name only)<input id="llmEnv"></label>
           </div>
           <label class="check"><input type="checkbox" id="llmApproval"> Require human approval for every impactful action</label>
-          <div class="form-actions"><button class="btn primary" id="llmSave">Save configuration</button><span class="muted">No API key is stored in AEGIS-7. OpenCode uses its own local auth.</span></div>
+          <div class="form-actions"><button class="btn primary" id="llmSave">Save configuration</button><span class="muted">No API key is stored in Aegis. OpenCode uses its own local auth.</span></div>
         </div>
       </section>
 
@@ -293,7 +293,7 @@
       <section class="view" data-view="tools">
         <div class="panel">
           <div class="panel-head"><h3>Tools registry</h3><div class="filters"><button class="btn small" id="copyExtensionTokenBtn">Copy extension token</button><button class="btn small" id="refreshToolsBtn">Rescan PATH</button></div></div>
-          <p class="hint">AEGIS-7 proposes argv arrays from this registry. Custom entries use bundled binaries and always require human approval. Execution is scope-checked.</p>
+          <p class="hint">Aegis proposes argv arrays from this registry. Custom entries use bundled binaries and always require human approval. Execution is scope-checked.</p>
           <div id="toolList" class="list"></div>
         </div>
         <div class="panel form-panel">
@@ -319,7 +319,7 @@
       </section>
     </div>
 
-    <footer class="footer" id="footer">Built for Z7 · AEGIS-7 · Authorized use only</footer>
+    <footer class="footer" id="footer">Aegis · Authorized use only</footer>
   </main>
 </div>
 <div id="modalRoot"></div>

@@ -1,4 +1,4 @@
-/* AEGIS-7 Operator Console — light-first, 1px rules */
+/* Aegis operator console — dark-first, evidence-led interface */
 :root{
   --field:#FBFBF9; --surface:#FFFFFF; --ink:#0E1013; --muted:#5F6570;
   --rule:#E4E2DC; --signal:#A96300; --live:#C4121F; --pass:#2F7D4F; --fail:#B3402E;
@@ -565,6 +565,15 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(232,163,61,.09
 .advisor-message-mark{width:25px;height:25px;flex:0 0 25px;display:grid;place-items:center;border:1px solid rgba(232,163,61,.36);border-radius:8px;color:#E9B76A;font:700 11px var(--mono)}
 .advisor-message-label{margin:1px 0 5px;color:#D2B47F;font:600 9px var(--mono);letter-spacing:1.05px}
 .advisor-message-copy{color:#C1C7D0;font-size:12px;line-height:1.65}
+.advisor-thinking{border-color:rgba(232,163,61,.25);background:linear-gradient(110deg,rgba(232,163,61,.085),rgba(13,17,24,.35) 74%)}
+.thinking-bars{display:flex;align-items:center;gap:2px;height:12px}
+.thinking-bars i{display:block;width:2px;height:5px;border-radius:2px;background:var(--signal);animation:thinking-bar .9s ease-in-out infinite alternate}
+.thinking-bars i:nth-child(2){height:10px;animation-delay:.15s}
+.thinking-bars i:nth-child(3){height:7px;animation-delay:.3s}
+.thinking-bars i:nth-child(4){height:4px;animation-delay:.45s}
+.thinking-context{display:flex;gap:7px;margin-top:8px}
+.thinking-context span{padding:3px 6px;border:1px solid rgba(232,163,61,.18);border-radius:5px;color:#D2B47F;font:9px var(--mono);letter-spacing:.35px}
+@keyframes thinking-bar{to{opacity:.35;transform:scaleY(.5)}}
 .advisor-response .detail-head{margin:16px -18px 0;padding:16px 18px}
 .advisor-response .detail-body{padding:16px 18px}
 .advisor-response .scope-line{border-color:rgba(232,163,61,.18);background:rgba(232,163,61,.035)}
@@ -604,6 +613,6 @@ html[data-theme="light"] .advisor-message-label{color:#805A22}
 }
 @media(prefers-reduced-motion:reduce){
   #ambientCanvas{display:none}
-  .hero-orbit,.hero-core{animation:none!important}
+  .hero-orbit,.hero-core,.thinking-bars i{animation:none!important}
   .panel,.stat,.card{transform:none!important;transition:none!important}
 }

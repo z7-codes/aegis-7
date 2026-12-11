@@ -498,7 +498,7 @@ func (s *Server) ingestOne(in targetIngestRequest) (*Target, *Task, error) {
 			Status: "planned", Phase: "discover", CreatedAt: now(), UpdatedAt: now(),
 			Sessions:  []Session{{ID: newID("sess"), StartedAt: now(), Active: true, Summary: "Target ingested"}},
 			ToolCalls: []ToolCall{}, Approvals: []*Approval{}, Findings: []string{},
-			Notes: []Note{{ID: newID("note"), Author: "aegis-7", Kind: "research", Body: notes, At: now()}},
+			Notes: []Note{{ID: newID("note"), Author: "Aegis", Kind: "research", Body: notes, At: now()}},
 		}
 		targetCopy.TaskID = task.ID
 		info.TaskID = task.ID

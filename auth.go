@@ -482,7 +482,7 @@ func (s *Server) authLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	req.Header.Set("User-Agent", "AEGIS-7-authorized-VDP-assessment")
+	req.Header.Set("User-Agent", "Aegis-authorized-VDP-assessment")
 	resp, err := client.Do(req)
 	if err != nil {
 		apiError(w, 502, "login request failed: "+redactSecrets(err.Error()))

@@ -1,7 +1,7 @@
-# AEGIS-7 prompt library
+# Aegis prompt library
 
 All prompts are original, written for **OpenCode (free / limitless)**, and depend only on
-the local AEGIS-7 console. No paid AI, no vendor code, no proprietary prompt copies.
+the local Aegis console. No paid AI, no vendor code, no proprietary prompt copies.
 
 ## How to use
 
@@ -40,7 +40,7 @@ the local AEGIS-7 console. No paid AI, no vendor code, no proprietary prompt cop
 
 ## Example invocation (Hinglish acceptable)
 
-> "AEGIS-7, task `<task_id>` ke liye `xbow.md` overlay lagao. Recon aur param agents
+> "Aegis, task `<task_id>` ke liye `xbow.md` overlay lagao. Recon aur param agents
 > notes me likhein, coordinator draft finding banaye. Koi bhi command propose karo,
 > execute mat karo."
 
@@ -54,6 +54,6 @@ the local AEGIS-7 console. No paid AI, no vendor code, no proprietary prompt cop
 
 ## Safety reminder
 
-Duplicate status cannot be verified against private program databases. AEGIS-7 reports
+Duplicate status cannot be verified against private program databases. Aegis reports
 only say *"observed independently; program DB not accessible"*. The local fingerprint DB
 prevents resubmitting your own identical finding — it is not a Bugcrowd/HackerOne check.

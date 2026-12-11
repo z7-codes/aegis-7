@@ -88,7 +88,7 @@ func isM1Command(s string) bool {
 }
 
 func cliError(format string, args ...any) int {
-	fmt.Fprintf(os.Stderr, "aegis-7: "+format+"\n", args...)
+	fmt.Fprintf(os.Stderr, "Aegis: "+format+"\n", args...)
 	return 2
 }
 
@@ -389,11 +389,11 @@ func main() {
 	rps := flag.Int("rps", 0, "constraint: max requests per second on the wire (overrides engagement)")
 	flag.Parse()
 	if *modeFlag != "" && !validEngagementMode(*modeFlag) {
-		fmt.Fprintln(os.Stderr, "aegis-7: --mode must be manual or autopilot")
+		fmt.Fprintln(os.Stderr, "Aegis: --mode must be manual or autopilot")
 		os.Exit(2)
 	}
 	if *rps < 0 {
-		fmt.Fprintln(os.Stderr, "aegis-7: --rps must be >= 0")
+		fmt.Fprintln(os.Stderr, "Aegis: --rps must be >= 0")
 		os.Exit(2)
 	}
 
@@ -403,13 +403,13 @@ func main() {
 	}
 	store, err := NewStore(*dataPath, brand, defaultTools())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "AEGIS-7 failed to open state: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Aegis failed to open state: %v\n", err)
 		os.Exit(1)
 	}
 	authPath := strings.TrimSuffix(*dataPath, filepath.Ext(*dataPath)) + ".auth.json"
 	vault, err := NewCredentialVault(authPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "AEGIS-7 failed to open credential vault: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Aegis failed to open credential vault: %v\n", err)
 		os.Exit(1)
 	}
 	vaultForRedaction = vault
@@ -444,7 +444,7 @@ func main() {
 		Handler:           newServer(store, staticHandler(), vault),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	fmt.Printf("  █████  AEGIS-7 %s\n  █     %s\n  █     %s\n", version, brand.Tagline, brand.Footer)
+	fmt.Printf("  █████  %s %s\n  █     %s\n  █     %s\n", brand.Name, version, brand.Tagline, brand.Footer)
 	fmt.Printf("  Console: http://%s\n  State:   %s\n", *addr, *dataPath)
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintf(os.Stderr, "server error: %v\n", err)

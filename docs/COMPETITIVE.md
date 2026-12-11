@@ -1,4 +1,4 @@
-# Aegis-7 benchmark facts — M3.6
+# Aegis benchmark facts — M3.6
 
 **Measurement date:** 2026-11-28 (UTC)<br>
 **Measured build:** branch `m3`, on top of the six brand/CI commits (`60892aa`); M3.6 changes measured before commit<br>
@@ -66,7 +66,7 @@ The hardened suite remains self-graded: SPA + REST + GraphQL, auth on protected 
 
 ## Convergence command
 
-`aegis-7 convergence --format md|json [--out FILE]` emits a deterministic map of
+`aegis convergence --format md|json [--out FILE]` emits a deterministic map of
 the researched tool workflows (Penligent, RedCell, ARTEX, XBOW, NodeZero,
 Pentera, Escape, FireCompass, PentestGPT/Strix-style agents), the real Aegis
 control that owns each workflow, and local combo sequences built from the
@@ -80,7 +80,7 @@ positives, zero out-of-scope requests, determinism >= 1, per-command approval,
 no egress, positive verified margin over each comparator, and no unmeasured
 claim. No public "beats/replaces" copy is valid while the verdict is `GATED`.
 
-The automation layer is `combo.go` and `aegis-7 combo`. It converts a scope and
+The automation layer is `combo.go` and `aegis combo`. It converts a scope and
 target into deterministic, phase-tagged argv proposals using the existing tool
 registry, `buildArgs`, `safetyForTask`, and the scope parser. Every step is
 marked `approval_required: true`; `--queue` only writes pending approval rows
@@ -111,10 +111,10 @@ cd lab/hardened && go test ./...
 docker compose -f lab/docker-compose.yml down -v --remove-orphans
 docker compose -f lab/docker-compose.yml up -d --build
 docker restart aegis7-lab-hardened
-./aegis-7 bench --suite hardened --runs 3 --seed 1337 --profile safe \
+./aegis bench --suite hardened --runs 3 --seed 1337 --profile safe \
   --no-boot --keep-up --provision --allow-state-change --out bench/<hardened timestamp>/
 docker restart aegis7-lab-hardened
-./aegis-7 bench --suite easy --runs 3 --seed 1337 --profile safe \
+./aegis bench --suite easy --runs 3 --seed 1337 --profile safe \
   --no-boot --keep-up --provision --allow-state-change --out bench/<easy timestamp>/
 ```
 

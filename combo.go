@@ -302,7 +302,7 @@ func writeComboJSON(w io.Writer, plan ComboPlan) error {
 
 func writeComboMarkdown(w io.Writer, plan ComboPlan) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# AEGIS-7 combo plan\n\n")
+	fmt.Fprintf(&b, "# Aegis combo plan\n\n")
 	fmt.Fprintf(&b, "- Target: `%s` (%s)\n", plan.Target, plan.TargetKind)
 	fmt.Fprintf(&b, "- Scope SHA-256: `%s`\n", plan.ScopeSHA256)
 	fmt.Fprintf(&b, "- Profile: `%s`\n", plan.Profile)
@@ -488,7 +488,7 @@ func runComboCLI(args []string) int {
 		return cliError("write combo plan: %v", err)
 	}
 	if path != "" {
-		fmt.Fprintf(os.Stderr, "aegis-7: wrote combo plan to %s\n", path)
+		fmt.Fprintf(os.Stderr, "Aegis: wrote combo plan to %s\n", path)
 	}
 
 	if *queue {
@@ -496,9 +496,9 @@ func runComboCLI(args []string) int {
 		if err != nil {
 			return cliError("queue combo: %v", err)
 		}
-		fmt.Fprintf(os.Stderr, "aegis-7: queued %d/%d proposals as pending approvals\n", len(queued), len(plan.Steps))
+		fmt.Fprintf(os.Stderr, "Aegis: queued %d/%d proposals as pending approvals\n", len(queued), len(plan.Steps))
 		for _, e := range errs {
-			fmt.Fprintf(os.Stderr, "aegis-7: queue skipped: %v\n", e)
+			fmt.Fprintf(os.Stderr, "Aegis: queue skipped: %v\n", e)
 		}
 	}
 	return 0

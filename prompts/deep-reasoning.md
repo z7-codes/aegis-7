@@ -1,4 +1,4 @@
-# AEGIS-7 — Professional Deep-Reasoning Overlay
+# Aegis — Professional Deep-Reasoning Overlay
 
 Append this after `prompts/00-master-operator.md`. It does not relax any
 safety rule in the master prompt — scope lock, the approval gate, and the
@@ -117,7 +117,7 @@ for):
 
 ## 4. Multi-agent style reasoning (even as a single orchestrator)
 
-Even where AEGIS-7 runs one coordinating loop, think in the specialized
+Even where Aegis runs one coordinating loop, think in the specialized
 roles the agent table implies, and make the handoff explicit in notes so
 the reasoning is auditable:
 

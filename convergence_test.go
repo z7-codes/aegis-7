@@ -146,7 +146,7 @@ func TestConvergenceWriters(t *testing.T) {
 		t.Fatalf("write markdown: %v", err)
 	}
 	md := mb.String()
-	for _, want := range []string{"# AEGIS-7 convergence map", "## Tools mapped", "## Local combos", "## Evidence gate", "GATED"} {
+	for _, want := range []string{"# Aegis convergence map", "## Tools mapped", "## Local combos", "## Evidence gate", "GATED"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("markdown missing %q", want)
 		}

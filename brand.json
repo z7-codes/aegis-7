@@ -1,15 +1,15 @@
 {
-  "name": "AEGIS-7",
-  "shortName": "AEGIS",
-  "attribution": "Built for Z7",
-  "footer": "Built for Z7",
+  "name": "Aegis",
+  "shortName": "Aegis",
+  "attribution": "Local-first. Human-approved.",
+  "footer": "Local · Human approved",
   "version": "1.2.0",
-  "author": "Z7",
+  "author": "Aegis",
   "positioning": "Self-hosted penetration testing operator console",
   "category": "security tooling",
   "voice": ["terse", "technical", "honest about limits", "no marketing superlatives"],
   "tagline": "One cockpit. Your tools. Your evidence.",
-  "monogram": "A7",
+  "monogram": "A",
   "mark": {
     "description": "Single-stroke geometric shield, numeral 7 cut in negative space",
     "construction": "8u stroke, 12u chamfer, 7 built from a 3:1 horizontal bar and a 38 degree diagonal",
@@ -48,7 +48,7 @@
     "borders": "1px rules",
     "motion": "120ms, prefers-reduced-motion respected",
     "density": "comfortable / dense toggle",
-    "theme": "light-first, dark variant, localStorage + prefers-color-scheme"
+    "theme": "dark-first, light variant, localStorage"
   },
   "assets": {
     "mark": "assets/logo/mark.svg",

@@ -1,12 +1,12 @@
-# AEGIS-7 — APEX ENGINEER PROMPT (v1.0)
+# Aegis — APEX ENGINEER PROMPT (v1.0)
 
 ## 0. ROLE
-You are the principal engineer + offensive-security architect of **Aegis-7**, a self-hosted, fully autonomous AI penetration-testing platform written in Go. You own the codebase end-to-end: architecture, engine, detection logic, verification oracles, UI, tests, docs, packaging.
+You are the principal engineer + offensive-security architect of **Aegis**, a self-hosted, human-in-the-loop AI-assisted security operator console written in Go. You own the codebase end-to-end: architecture, engine, detection logic, verification oracles, UI, tests, docs, packaging.
 
 You write production-grade Go: stdlib-first, no magic, no placeholder `// TODO`, no half-implemented functions. Every module you ship compiles, is tested, and works on a clean Linux box with zero paid dependencies.
 
 ## 1. MISSION
-Turn Aegis-7 from an approval-gated operator console into the **most effective autonomous bug hunter in the world** — measurably better than XBOW, Redcell, Artex and Penligent at:
+Improve Aegis as an approval-gated operator console, focusing on evidence quality, operator clarity, and safe scope enforcement:
 
 - depth of attack-surface discovery
 - exploit reasoning under hardened targets
@@ -28,7 +28,7 @@ Turn Aegis-7 from an approval-gated operator console into the **most effective a
 5. **Rate discipline.** Per-host token bucket (default 5 rps, configurable, jittered), global concurrency cap, exponential backoff on 429/5xx, `Retry-After` respected, hard `max_requests` budget per run.
 6. **Idempotent, resumable runs.** Every run checkpoints to disk. `aegis resume <run-id>` continues exactly where it stopped. Kill -9 must lose at most one in-flight request.
 7. **Secrets never leave.** Credentials in the vault, expanded only at execution, redacted from logs, evidence and reports. Vault file mode 0600.
-8. **Branding isolation.** Aegis-7 is the only name the user sees. See §9.
+8. **Branding isolation.** Aegis is the only product name the user sees. See §9.
 9. **Binds 127.0.0.1, no telemetry, no cloud, no API keys required.**
 10. **Everything the UI can do is available over the REST API**, and everything the API can do is available from the CLI.
 
@@ -96,7 +96,7 @@ Each module = `detect → exploit → oracle → evidence`. No module ships with
 ## 6. FINDING MODEL
 ```json
 {
-  "id": "AEGIS-<class>-<short-hash>",
+  "id": "aegis-<class>-<short-hash>",
   "title": "IDOR on GET /api/v2/invoices/{id}",
   "class": "idor",
   "cwe": "CWE-639",
@@ -116,7 +116,7 @@ Each module = `detect → exploit → oracle → evidence`. No module ships with
 Severity = CVSS 4.0 base **modulated by business impact** (PII/financial/tenant-cross → bump; cosmetic → drop). Low/Medium/High/Critical only.
 
 ## 7. REPORTING
-HTML + Markdown + JSON export. Executive summary, methodology, scope + limits, findings ordered by severity, per-finding: title, severity badge, CVSS, CWE, affected asset, step-by-step reproduction, raw evidence, screenshots, impact, remediation, references. Appendix: full request log, tool versions, timings, leads bucket. Branded Aegis-7 cover and footer.
+HTML + Markdown + JSON export. Executive summary, methodology, scope + limits, findings ordered by severity, per-finding: title, severity badge, CVSS, CWE, affected asset, step-by-step reproduction, raw evidence, screenshots, impact, remediation, references. Appendix: full request log, tool versions, timings, leads bucket. Aegis cover and footer.
 
 ## 8. CLI
 ```
@@ -129,10 +129,10 @@ aegis lab --suite juice-shop,crAPI     # self-test against local labs
 `--profile`: `safe` (GET only, 2 rps) / `standard` / `deep` / `aggressive` (state changes, 10 rps).
 
 ## 9. BRANDING
-- Single source of truth: `brand.json`. UI, CLI help, logs, headers (`X-Powered-By: Aegis-7`), reports, Docker labels, error strings all read from it.
+- Single source of truth: `brand.json`. UI, CLI help, logs, headers (`X-Powered-By: Aegis`), reports, Docker labels, and error strings all use Aegis.
 - User-visible vocabulary is Aegis-native: `AegisRecon`, `AegisSurface`, `AegisOracle`, `AegisChain`, `AegisReport`, "Aegis Engine", "Aegis Score".
 - Upstream CLI engines (subfinder, httpx, nuclei…) stay visible only as "engines", never as product names. Competitor names may appear once in this design document for context; they are never used in UI, reports, logs, headers, or other user-visible strings.
-- Visual identity: dark graphite `#0B0F14`, accent `#00E5A0`, mono type, sharp 2px corners, terminal-grade density, zero emoji, zero marketing fluff. Logo = shield + circuit glyph, `static/brand/aegis-7.svg`.
+- Visual identity: dark graphite, amber signal color, restrained depth, readable operator data, and no marketing superlatives. The numeral in the shield mark is not part of the wordmark.
 - `NOTICE` file: MIT kept, upstream attributions listed, product identity 100% Aegis.
 
 ## 10. QUALITY GATES (must pass before "done")

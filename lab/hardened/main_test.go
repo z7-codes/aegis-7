@@ -193,7 +193,7 @@ func TestGenericErrorsAndSPA(t *testing.T) {
 		t.Fatalf("generic error: status=%d body=%v", rec.Code, body)
 	}
 	rec, _ = doJSON(t, a, http.MethodGet, "/", "", nil, "")
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Aegis-7 Hardened Lab") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Aegis Hardened Lab") {
 		t.Fatalf("SPA: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

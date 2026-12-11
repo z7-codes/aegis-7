@@ -97,11 +97,11 @@ func buildSARIF(findings []Finding, version string) sarifLog {
 		Version: "2.1.0",
 		Runs: []sarifRun{{
 			Tool: sarifTool{Driver: sarifToolComponent{
-				Name:    "AEGIS-7",
+				Name:    "Aegis",
 				Version: version,
 				Rules: []sarifRule{{
 					ID:               sarifRuleID,
-					ShortDescription: sarifMessage{Text: "Finding recorded by AEGIS-7"},
+					ShortDescription: sarifMessage{Text: "Finding recorded by Aegis"},
 				}},
 			}},
 			Results: results,

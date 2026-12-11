@@ -13,9 +13,40 @@ func authorizeTestRequest(t *testing.T, handler http.Handler, req *http.Request)
 	t.Helper()
 	server, ok := handler.(*Server)
 	if !ok {
-		t.Fatal("test handler is not an AEGIS server")
+		t.Fatal("test handler is not an Aegis server")
 	}
 	req.Header.Set("Authorization", "Bearer "+server.sessionToken)
+}
+
+func TestBrandMetadataUsesAegis(t *testing.T) {
+	store, err := NewStore(filepath.Join(t.TempDir(), "state.json"), loadBrand(), defaultTools())
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := newServer(store, http.NotFoundHandler(), nil)
+
+	for _, test := range []struct {
+		path  string
+		field string
+	}{
+		{path: "/api/health", field: "app"},
+		{path: "/api/version", field: "name"},
+	} {
+		t.Run(test.path, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			server.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, test.path, nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+				t.Fatal(err)
+			}
+			if got := body[test.field]; got != "Aegis" {
+				t.Fatalf("%s = %v, want Aegis", test.field, got)
+			}
+		})
+	}
 }
 
 func TestMutatingAPIRequiresSessionTokenAndSameOrigin(t *testing.T) {

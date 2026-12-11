@@ -953,13 +953,13 @@ func TestFingerprintDeterministic(t *testing.T) {
 }
 
 func TestReportNeverClaimsNonDuplicate(t *testing.T) {
-	brand := Brand{Name: "AEGIS-7", Tagline: "Operator Console", Footer: "Built for Z7"}
+	brand := Brand{Name: "Aegis", Tagline: "Operator Console", Footer: "Aegis"}
 	f := &Finding{Title: "T", Asset: "https://x.test", Severity: "medium", ValidatedBy: "pending", Status: "draft"}
 	report := generateReport(brand, f, false)
 	if !strings.Contains(report, "make no claim about duplicate status") {
 		t.Fatal("report must include duplicate honesty statement")
 	}
-	if !strings.Contains(report, "Built for Z7") {
+	if !strings.Contains(report, "Aegis") {
 		t.Fatal("report must carry branding")
 	}
 	if strings.Contains(strings.ToLower(report), "non-duplicate") {

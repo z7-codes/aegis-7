@@ -2,7 +2,7 @@
 .gitignore
 data
 dist
-aegis-7
-aegis-7.exe
+aegis
+aegis.exe
 *.log
 .DS_Store
