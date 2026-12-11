@@ -22,7 +22,7 @@ function motionIn(el, rise = 4) {
 function preferredTheme() {
   const saved = localStorage.getItem('aegis-theme');
   if (saved === 'light' || saved === 'dark') return saved;
-  return (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'dark' : 'light';
+  return 'dark';
 }
 function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
@@ -36,6 +36,199 @@ function applyDensity(dense) {
   const b = $('#densityBtn'); if (b) b.textContent = dense ? 'Comfort' : 'Density';
 }
 function toggleDensity() { applyDensity(!document.body.classList.contains('dense')); }
+
+function initAmbient() {
+  const canvas = $('#ambientCanvas');
+  if (!canvas) return;
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const gl = canvas.getContext('webgl', { alpha: false, antialias: false, powerPreference: 'low-power' });
+  if (!gl) {
+    document.documentElement.classList.add('ambient-fallback');
+    return;
+  }
+
+  const vertexSource = `
+    attribute vec2 a_position;
+    void main() { gl_Position = vec4(a_position, 0.0, 1.0); }
+  `;
+  const fragmentSource = `
+    precision mediump float;
+    uniform vec2 u_resolution;
+    uniform float u_time;
+    uniform vec2 u_pointer;
+
+    float glow(vec2 p, vec2 c, float spread) {
+      vec2 d = p - c;
+      return exp(-dot(d, d) * spread);
+    }
+
+    void main() {
+      vec2 uv = gl_FragCoord.xy / u_resolution;
+      float aspect = u_resolution.x / u_resolution.y;
+      vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
+      float t = u_time * 0.11;
+      vec2 cursor = (u_pointer - 0.5) * vec2(aspect, 1.0) * 0.16;
+      vec2 q = p;
+      q.x += sin(p.y * 3.2 + t) * 0.035 + cursor.x;
+      q.y += cos(p.x * 2.4 - t * 0.8) * 0.025 + cursor.y;
+
+      float a = glow(q, vec2(-0.25 + sin(t) * 0.08, 0.08), 5.2);
+      float b = glow(q, vec2(0.28, -0.12 + cos(t * 0.8) * 0.07), 6.4);
+      float c = glow(q, vec2(0.02 + cos(t * 0.7) * 0.16, 0.3), 8.0);
+      float field = a * 0.78 + b * 0.66 + c * 0.52;
+      float contour = exp(-abs(field - 0.55) * 17.0);
+      float haze = smoothstep(0.2, 1.15, field);
+
+      vec3 color = vec3(0.018, 0.023, 0.032);
+      color += vec3(0.48, 0.22, 0.075) * (haze * 0.13 + contour * 0.026);
+      color += vec3(0.06, 0.20, 0.23) * (b * 0.055 + c * 0.04);
+      float vignette = 1.0 - smoothstep(0.12, 1.05, length(p * vec2(0.82, 1.0)));
+      color *= 0.68 + vignette * 0.32;
+      gl_FragColor = vec4(color, 1.0);
+    }
+  `;
+
+  function compile(type, source) {
+    const shader = gl.createShader(type);
+    if (!shader) throw new Error('Unable to allocate ambient shader');
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      const error = gl.getShaderInfoLog(shader) || 'Unknown shader compilation error';
+      gl.deleteShader(shader);
+      throw new Error(error);
+    }
+    return shader;
+  }
+
+  let program;
+  try {
+    program = gl.createProgram();
+    if (!program) throw new Error('Unable to allocate ambient WebGL program');
+    gl.attachShader(program, compile(gl.VERTEX_SHADER, vertexSource));
+    gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fragmentSource));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(program) || 'Unable to link ambient WebGL program');
+    }
+  } catch (error) {
+    document.documentElement.classList.add('ambient-fallback');
+    console.warn('AEGIS ambient background unavailable:', error);
+    return;
+  }
+
+  const buffer = gl.createBuffer();
+  if (!buffer) {
+    document.documentElement.classList.add('ambient-fallback');
+    console.warn('AEGIS ambient background unavailable: unable to allocate vertex buffer');
+    return;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.useProgram(program);
+  const position = gl.getAttribLocation(program, 'a_position');
+  gl.enableVertexAttribArray(position);
+  gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+  const resolution = gl.getUniformLocation(program, 'u_resolution');
+  const clock = gl.getUniformLocation(program, 'u_time');
+  const pointer = gl.getUniformLocation(program, 'u_pointer');
+  const cursor = { x: 0.5, y: 0.5 };
+  let frame = 0;
+  let startedAt = performance.now();
+
+  function draw(now) {
+    frame = 0;
+    const scale = Math.min(window.devicePixelRatio || 1, 1.25) * 0.62;
+    const width = Math.max(1, Math.floor(window.innerWidth * scale));
+    const height = Math.max(1, Math.floor(window.innerHeight * scale));
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+      gl.viewport(0, 0, width, height);
+    }
+    gl.useProgram(program);
+    gl.uniform2f(resolution, width, height);
+    gl.uniform1f(clock, reduceMotion.matches ? 0 : (now - startedAt) / 1000);
+    gl.uniform2f(pointer, cursor.x, cursor.y);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  function schedule() {
+    if (!frame && !document.hidden && document.documentElement.dataset.theme !== 'light') {
+      frame = requestAnimationFrame(draw);
+    }
+  }
+
+  window.addEventListener('pointermove', event => {
+    if (reduceMotion.matches) return;
+    cursor.x = event.clientX / Math.max(1, window.innerWidth);
+    cursor.y = 1 - event.clientY / Math.max(1, window.innerHeight);
+    schedule();
+  }, { passive: true });
+  window.addEventListener('resize', schedule, { passive: true });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    } else {
+      startedAt = performance.now();
+      schedule();
+    }
+  });
+  reduceMotion.addEventListener('change', () => {
+    startedAt = performance.now();
+    schedule();
+  });
+  const themeObserver = new MutationObserver(() => {
+    if (document.documentElement.dataset.theme === 'light') {
+      if (frame) cancelAnimationFrame(frame);
+      frame = 0;
+    } else {
+      startedAt = performance.now();
+      schedule();
+    }
+  });
+  themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+  if (reduceMotion.matches || document.documentElement.dataset.theme === 'light') draw(performance.now());
+  else schedule();
+}
+
+function initPanelDepth() {
+  if (REDUCED || !window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  let pending = 0;
+  let activePanel = null;
+  $('#app').addEventListener('pointermove', event => {
+    const panel = event.target.closest('.panel, .stat, .card');
+    if (panel !== activePanel) {
+      if (activePanel) {
+        activePanel.style.removeProperty('--tilt-x');
+        activePanel.style.removeProperty('--tilt-y');
+      }
+      activePanel = panel;
+    }
+    if (pending) cancelAnimationFrame(pending);
+    pending = 0;
+    if (!panel) return;
+    const pointerX = event.clientX;
+    const pointerY = event.clientY;
+    pending = requestAnimationFrame(() => {
+      const rect = panel.getBoundingClientRect();
+      const x = (pointerX - rect.left) / Math.max(1, rect.width) - 0.5;
+      const y = (pointerY - rect.top) / Math.max(1, rect.height) - 0.5;
+      panel.style.setProperty('--tilt-x', `${(-y * 0.7).toFixed(2)}deg`);
+      panel.style.setProperty('--tilt-y', `${(x * 0.7).toFixed(2)}deg`);
+      pending = 0;
+    });
+  }, { passive: true });
+  $('#app').addEventListener('pointerleave', () => {
+    if (activePanel) {
+      activePanel.style.removeProperty('--tilt-x');
+      activePanel.style.removeProperty('--tilt-y');
+      activePanel = null;
+    }
+  });
+}
 
 let S = { meta:{brand:{}}, targets:[], tasks:[], findings:[], assets:[], traffic:[], agents:[], logs:[], tools:[], approvals:[] };
 let sessionToken = '';
@@ -692,12 +885,13 @@ function renderHunt() {
   const box = $('#huntAdvice');
   const c = H.advice?.recommendation;
   if (!H.advice) {
-    box.innerHTML = 'No advice loaded. Pick a task and ask for the next move.';
+    box.innerHTML = '<div class="advisor-message"><span class="advisor-message-mark">A</span><div><div class="advisor-message-label">AEGIS · READY</div><div class="advisor-message-copy">No advice loaded yet. Choose a task and ask for one carefully scoped next move.</div></div></div>';
   } else if (!c) {
-    box.innerHTML = `<div class="scope-line">No safe untested step found. Reviewed ${H.advice.evidenceReviewed?.surfaces || 0} surfaces · ${H.advice.skippedDuplicate || 0} already tested · ${H.advice.skippedUnsafe || 0} blocked by scope policy.</div>`;
+    box.innerHTML = `<div class="advisor-message"><span class="advisor-message-mark">A</span><div><div class="advisor-message-label">AEGIS · REVIEW COMPLETE</div><div class="advisor-message-copy">No safe untested step found. Reviewed ${H.advice.evidenceReviewed?.surfaces || 0} surfaces · ${H.advice.skippedDuplicate || 0} already tested · ${H.advice.skippedUnsafe || 0} blocked by scope policy.</div></div></div>`;
   } else {
     const field = (label, val) => `<div class="field"><div class="muted">${label}</div><div class="nbody" style="white-space:pre-wrap">${esc(val) || '—'}</div></div>`;
-    box.innerHTML = `<div class="detail-head"><h2>${tag('NEXT', 'ok')} ${esc(c.patternName)}</h2>
+    box.innerHTML = `<div class="advisor-message"><span class="advisor-message-mark">A</span><div class="advisor-reply"><div class="advisor-message-label">AEGIS · NEXT MOVE</div><div class="advisor-message-copy">Based on the evidence reviewed, this is the next scoped check to consider.</div></div></div>
+      <div class="detail-head"><h2>${tag('NEXT', 'ok')} ${esc(c.patternName)}</h2>
       <div class="meta"><span>${tag(c.tool, c.toolDetected ? 'ok' : '')}</span><span>${esc(short(c.surface, 90))}</span><span>${(c.hints || []).map(h => tag(h, 'info')).join(' ')}</span><span>score ${esc(c.score)}</span></div></div>
       <div class="detail-body">
         ${field('Why this is next', c.rationale)}${field('Expected evidence', c.expected)}${field('Constraint', c.requires)}
@@ -1009,6 +1203,7 @@ $('#newTaskBtn').onclick = () => {
       selTask=t.id; closeModal(); setView('tasks'); toast('Task created — scope locked'); load(); } catch(e){toast(e.message,true);}
   };
 };
+$('#heroTaskBtn').onclick = () => $('#newTaskBtn').click();
 $('#newFindingBtn').onclick = () => findingModal(null);
 $('#exportSarifBtn').onclick = exportFindingsSARIF;
 $('#newAgentBtn').onclick = () => agentModal(null);
@@ -1108,6 +1303,8 @@ $('#paletteInput').addEventListener('input', (e) => { paletteIdx = 0; renderPale
 /* theme + density boot */
 applyTheme(preferredTheme());
 applyDensity(localStorage.getItem('aegis-density') === 'dense');
+initAmbient();
+initPanelDepth();
 $('#themeBtn').onclick = toggleTheme;
 $('#densityBtn').onclick = toggleDensity;
 

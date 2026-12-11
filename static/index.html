@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
+<canvas id="ambientCanvas" aria-hidden="true"></canvas>
 <div id="app">
   <aside class="sidebar">
     <div class="brand">
@@ -80,6 +81,27 @@
 
       <!-- OVERVIEW -->
       <section class="view active" data-view="overview">
+        <section class="command-hero" aria-label="AEGIS-7 operator command center">
+          <div class="hero-copy">
+            <div class="eyebrow"><span class="eyebrow-pulse"></span> LOCAL INTELLIGENCE · SCOPE LOCKED</div>
+            <h2>Security work,<br><span>grounded in evidence.</span></h2>
+            <p>A calm command surface for authorized assessments. Every next step stays scoped, reviewable, and human-approved.</p>
+            <div class="hero-actions">
+              <button class="btn primary" id="heroTaskBtn">Start a scoped task <span aria-hidden="true">↗</span></button>
+              <button class="btn ghost" data-goto="approvals">Review approvals</button>
+            </div>
+            <div class="hero-principles"><span>01 <b>Scope first</b></span><i></i><span>02 <b>Proof over guesses</b></span><i></i><span>03 <b>Human decides</b></span></div>
+          </div>
+          <div class="hero-visual" aria-hidden="true">
+            <div class="hero-orbit orbit-outer"></div>
+            <div class="hero-orbit orbit-middle"></div>
+            <div class="hero-orbit orbit-inner"></div>
+            <div class="hero-core"><img src="/favicon.svg" width="54" height="54" alt=""></div>
+            <span class="core-node node-a"></span><span class="core-node node-b"></span><span class="core-node node-c"></span>
+            <div class="core-caption"><span class="core-live-dot"></span> AEGIS CORE <span class="core-caption-line"></span> LOCAL</div>
+          </div>
+          <div class="hero-index">AEGIS <span>—</span> 07</div>
+        </section>
         <div class="stats" id="stats"></div>
         <div class="data-graphics" id="dataGraphics">
           <div class="panel"><div class="panel-head"><h3>Budget</h3><span class="muted">requests</span></div><div class="gauge-wrap" id="budgetGauge"><div class="muted">No budget data.</div></div></div>
@@ -196,8 +218,12 @@
 
       <!-- HUNT -->
       <section class="view" data-view="hunt">
-        <div class="panel form-panel">
-          <div class="panel-head"><h3>Hunter advisor</h3><span class="muted">One evidence-backed next move at a time · scope + approval still enforced</span></div>
+        <div class="advisor-intro">
+          <div class="advisor-mark"><span></span><span></span><span></span><span></span></div>
+          <div><div class="eyebrow">AEGIS INTELLIGENCE · OPERATOR ASSIST</div><h2>Let’s reason from what you know.</h2><p>Choose an assessment context. I’ll surface a single evidence-backed next move—never execute it without your approval.</p></div>
+        </div>
+        <div class="panel form-panel advisor-panel">
+          <div class="panel-head"><h3>Continue the investigation</h3><span class="pill gray">PROPOSE · REVIEW · APPROVE</span></div>
           <div class="form-grid">
             <label>Task<select id="huntTask"></select></label>
             <label>Candidates to review<select id="huntLimit"><option value="1">1 (recommended)</option><option value="3">3</option><option value="5">5</option></select></label>
@@ -207,7 +233,7 @@
             <button class="btn" id="huntQueueBtn">Queue top move for approval</button>
             <button class="btn" id="huntPlaybooksBtn">Load playbooks</button>
           </div>
-          <div id="huntAdvice" class="scope-line muted">No advice loaded.</div>
+          <div id="huntAdvice" class="advisor-response"><div class="advisor-message"><span class="advisor-message-mark">A</span><div><div class="advisor-message-label">AEGIS · READY</div><div class="advisor-message-copy">No advice loaded yet. Choose a task and ask for one carefully scoped next move.</div></div></div></div>
         </div>
         <div class="panel form-panel">
           <div class="panel-head"><h3>Impact / finding triage</h3><span class="muted">Candidates stay unvalidated; originality remains unknown</span></div>
