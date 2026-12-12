@@ -26,6 +26,7 @@ type TrafficVerdict struct {
 	Confidence     int      `json:"confidence"`
 	Summary        string   `json:"summary"`
 	Evidence       []string `json:"evidence"`
+	NotConfirmed   []string `json:"notConfirmed"`
 	TrafficIDs     []string `json:"trafficIds"`
 	TaskID         string   `json:"taskId,omitempty"`
 	SuggestedCheck string   `json:"suggestedCheck"`
@@ -121,6 +122,10 @@ func trafficCORSRule(entries []*TrafficEntry) []TrafficVerdict {
 				fmt.Sprintf("Access-Control-Allow-Credentials: %s", allowCreds),
 				fmt.Sprintf("Target host: %s; response status: %d", requestHost, e.Status),
 			},
+			NotConfirmed: []string{
+				"This response alone does not establish that a victim's browser can read sensitive data using credentials.",
+				"The captured traffic does not establish whether the origin is intentionally allow-listed.",
+			},
 			TrafficIDs:     []string{e.ID},
 			TaskID:         e.TaskID,
 			SuggestedCheck: "Confirm the origin is not on an explicit allow-list, then propose an approved credentialed cross-origin read.",
@@ -167,6 +172,10 @@ func trafficOpenRedirectRule(entries []*TrafficEntry) []TrafficVerdict {
 						fmt.Sprintf("Parameter %q: %s", key, raw),
 						fmt.Sprintf("Location: %s", location),
 						fmt.Sprintf("Response status: %d", e.Status),
+					},
+					NotConfirmed: []string{
+						"The response does not establish security impact beyond redirecting to an external URL.",
+						"The captured traffic does not establish whether this external handoff is intentional.",
 					},
 					TrafficIDs:     []string{e.ID},
 					TaskID:         e.TaskID,
@@ -221,6 +230,9 @@ func trafficReflectedXSSRule(entries []*TrafficEntry) []TrafficVerdict {
 					fmt.Sprintf("Response Content-Type: %s", contentType),
 					fmt.Sprintf("Response status: %d", e.Status),
 				},
+				NotConfirmed: []string{
+					"Reflection alone does not establish script execution; the parsing context, browser behavior, and applicable protections remain untested.",
+				},
 				TrafficIDs:     []string{e.ID},
 				TaskID:         e.TaskID,
 				SuggestedCheck: "Propose an approved browser-rendered proof to confirm script execution before filing.",
@@ -267,6 +279,9 @@ func trafficSQLErrorRule(entries []*TrafficEntry) []TrafficVerdict {
 				fmt.Sprintf("Response status: %d", e.Status),
 				fmt.Sprintf("Response preview: %s", truncate(e.ResponseBody, 300)),
 			},
+			NotConfirmed: []string{
+				"Database error text does not establish that attacker-controlled input reaches a query unsafely or enables data access or modification.",
+			},
 			TrafficIDs:     []string{e.ID},
 			TaskID:         e.TaskID,
 			SuggestedCheck: "Map the input that produced this response and confirm the error is reachable through an approved request.",
@@ -291,6 +306,9 @@ func trafficDirectoryListingRule(entries []*TrafficEntry) []TrafficVerdict {
 				fmt.Sprintf("URL: %s", e.URL),
 				fmt.Sprintf("Response status: %d", e.Status),
 				fmt.Sprintf("Response preview: %s", truncate(e.ResponseBody, 300)),
+			},
+			NotConfirmed: []string{
+				"A directory index does not establish that its contents are sensitive or unintentionally public.",
 			},
 			TrafficIDs:     []string{e.ID},
 			TaskID:         e.TaskID,

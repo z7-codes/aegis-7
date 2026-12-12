@@ -578,6 +578,15 @@ input:focus,select:focus,textarea:focus{box-shadow:0 0 0 3px rgba(232,163,61,.09
 .advisor-response .detail-body{padding:16px 18px}
 .advisor-response .scope-line{border-color:rgba(232,163,61,.18);background:rgba(232,163,61,.035)}
 .advisor-response .advisor-message+.detail-head{margin-top:15px}
+.ranking-breakdown{margin:18px 0;padding:14px 16px;border:1px solid var(--rule);border-radius:9px;background:rgba(127,140,158,.035)}
+.ranking-breakdown h4{margin:0 0 4px}
+.ranking-breakdown>p{margin:0 0 10px;color:var(--muted);font-size:11px}
+.ranking-breakdown ul{display:grid;gap:7px;margin:0;padding:0;list-style:none}
+.ranking-breakdown li{display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.ranking-breakdown li span{display:grid;gap:2px}
+.ranking-breakdown li b{font-size:11px;font-weight:600}
+.ranking-breakdown li small{color:var(--muted);font-size:10px;line-height:1.5}
+.ranking-breakdown li strong{flex:0 0 auto;color:var(--signal);font:11px var(--mono)}
 .hero-task-btn{white-space:nowrap}
 .panel,.stat,.card{transform:perspective(1200px) rotateX(var(--tilt-x,0deg)) rotateY(var(--tilt-y,0deg));transition:transform .22s ease,border-color .22s ease,box-shadow .22s ease}
 .panel:hover,.stat:hover,.card:hover{border-color:rgba(232,163,61,.20);box-shadow:0 20px 55px rgba(0,0,0,.2),inset 0 1px rgba(255,255,255,.045)}

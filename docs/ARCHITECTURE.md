@@ -17,6 +17,22 @@ api.go       HTTP routes
 static/      embedded UI
 ```
 
+## Hunt and autonomous operation
+
+The Agents page stores operator-visible agent profiles; it is not itself a
+multi-agent execution runtime. Hunt is a deterministic, evidence-derived
+advisor: it indexes existing in-scope state, matches reviewed playbooks, and
+returns approval-gated suggestions. Its ranking is heuristic, not a severity,
+confidence, or verification score. Each suggestion exposes its additive
+ranking factors so an operator can see why it was ordered.
+
+Autopilot is a separate, explicit mode that can execute bounded checks. Its
+budget, timeout, scope, and stop conditions remain independent of Hunt advice.
+Captured-traffic validation is read-only and can produce leads, but does not
+send requests or change a finding's human-validation state. Each lead includes
+the impact or exploitability questions that its captured evidence does not
+resolve.
+
 ## Request lifecycle
 
 ```

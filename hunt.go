@@ -125,6 +125,13 @@ type HuntAdvice struct {
 	Identity        string            `json:"identity,omitempty"`
 	SurfaceScore    float64           `json:"surface_score,omitempty"`
 	Score           int               `json:"score"`
+	RankingFactors  []HuntRankingFactor `json:"rankingFactors"`
+}
+
+type HuntRankingFactor struct {
+	Name   string `json:"name"`
+	Points int    `json:"points"`
+	Reason string `json:"reason"`
 }
 
 type HuntAdviceResponse struct {
@@ -946,7 +953,8 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 			continue
 		}
 		surfaceKey := surface.TaskID + "|" + surface.Kind + "|" + strings.ToLower(surface.Value)
-		hintBonus, hints := huntSurfaceHints(surface)
+		hintBonus, surfaceHints := huntSurfaceHints(surface)
+		hints := append([]string{}, surfaceHints...)
 		hypothesis, hasHypothesis := huntMatchHypothesis(surface, authzByKey)
 		authzBonus := 0
 		if hasHypothesis {
@@ -1016,6 +1024,75 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 						break
 					}
 				}
+				rankingFactors := []HuntRankingFactor{}
+				if points := 2 * len(surface.Evidence); points > 0 {
+					rankingFactors = append(rankingFactors, HuntRankingFactor{
+						Name:   "Observed evidence",
+						Points: points,
+						Reason: fmt.Sprintf("%d distinct evidence items", len(surface.Evidence)),
+					})
+				}
+				if surface.URL != "" {
+					rankingFactors = append(rankingFactors, HuntRankingFactor{
+						Name:   "Concrete URL",
+						Points: 3,
+						Reason: "Surface is a concrete HTTP(S) URL",
+					})
+				}
+				if strings.Contains(strings.ToLower(surface.Value), "/api/") {
+					rankingFactors = append(rankingFactors, HuntRankingFactor{
+						Name:   "API surface",
+						Points: 3,
+						Reason: "Surface path contains /api/",
+					})
+				}
+				rankingFactors = append(rankingFactors, HuntRankingFactor{
+					Name:   "Playbook match",
+					Points: patternScore,
+					Reason: fmt.Sprintf("Base 8 plus %d matched signal(s): %s", len(signals), strings.Join(signals, ", ")),
+				})
+				if check.Score != 0 {
+					rankingFactors = append(rankingFactors, HuntRankingFactor{
+						Name:   "Check priority",
+						Points: check.Score,
+						Reason: "Configured priority for this playbook check",
+					})
+				}
+				if hintBonus != 0 {
+					rankingFactors = append(rankingFactors, HuntRankingFactor{
+						Name:   "Surface hints",
+						Points: hintBonus,
+						Reason: strings.Join(surfaceHints, ", "),
+					})
+				}
+				if authzBonus != 0 {
+					rankingFactors = append(rankingFactors, HuntRankingFactor{
+						Name:   "Authorization hypothesis",
+						Points: authzBonus,
+						Reason: hypothesis.Reason,
+					})
+				}
+				if graphBonus != 0 {
+					rankingFactors = append(rankingFactors, HuntRankingFactor{
+						Name:   "Evidence graph overlap",
+						Points: graphBonus,
+						Reason: strings.Join(graphHints, ", "),
+					})
+				}
+				if exhaustionPenalty != 0 {
+					rankingFactors = append(rankingFactors, HuntRankingFactor{
+						Name:   "Prior review decay",
+						Points: exhaustionPenalty,
+						Reason: strings.Join(exhaustionHints, ", "),
+					})
+				}
+				if validationBonus != 0 {
+					rankingFactors = append(rankingFactors, HuntRankingFactor{
+						Name:   "Captured-traffic rule matches",
+						Points: validationBonus,
+						Reason: strings.Join(validationHints, ", "),
+					})
+				}
 				candidates = append(candidates, HuntAdvice{
 					ID:              signature[:16],
 					TaskID:          task.ID,
@@ -1037,6 +1114,7 @@ func huntAdvice(st *State, taskID string, limit int) (HuntAdviceResponse, error)
 					Identity:        hypothesis.Identity,
 					SurfaceScore:    hypothesis.SurfaceScore,
 					Score:           surface.Score + patternScore + check.Score + hintBonus + authzBonus + graphBonus + exhaustionPenalty + validationBonus,
+					RankingFactors:  rankingFactors,
 				})
 			}
 		}

@@ -898,11 +898,13 @@ function renderHunt() {
     box.innerHTML = `<div class="advisor-message"><span class="advisor-message-mark">A</span><div><div class="advisor-message-label">Aegis · REVIEW COMPLETE</div><div class="advisor-message-copy">No safe untested step found. Reviewed ${H.advice.evidenceReviewed?.surfaces || 0} surfaces · ${H.advice.skippedDuplicate || 0} already tested · ${H.advice.skippedUnsafe || 0} blocked by scope policy.</div></div></div>`;
   } else {
     const field = (label, val) => `<div class="field"><div class="muted">${label}</div><div class="nbody" style="white-space:pre-wrap">${esc(val) || '—'}</div></div>`;
+    const rankingFactors = (c.rankingFactors || []).map(f => `<li><span><b>${esc(f.name)}</b><small>${esc(f.reason)}</small></span><strong>${f.points > 0 ? '+' : ''}${esc(f.points)}</strong></li>`).join('');
     box.innerHTML = `<div class="advisor-message"><span class="advisor-message-mark">A</span><div class="advisor-reply"><div class="advisor-message-label">Aegis · NEXT MOVE</div><div class="advisor-message-copy">Based on the evidence reviewed, this is the next scoped check to consider.</div></div></div>
       <div class="detail-head"><h2>${tag('NEXT', 'ok')} ${esc(c.patternName)}</h2>
       <div class="meta"><span>${tag(c.tool, c.toolDetected ? 'ok' : '')}</span><span>${esc(short(c.surface, 90))}</span><span>${(c.hints || []).map(h => tag(h, 'info')).join(' ')}</span><span>score ${esc(c.score)}</span></div></div>
       <div class="detail-body">
         ${field('Why this is next', c.rationale)}${field('Expected evidence', c.expected)}${field('Constraint', c.requires)}
+        <section class="ranking-breakdown"><h4>Why it ranked here</h4><p>Heuristic ordering only; this score is not severity, confidence, or proof.</p><ul>${rankingFactors || '<li><span>Ranking details unavailable</span></li>'}</ul></section>
         <h4>Approval-gated parameters</h4><pre class="code">${esc(JSON.stringify(c.params, null, 2))}</pre>
         <h4>Observed evidence</h4><pre class="code">${esc((c.evidence || []).map(e => e.source + ': ' + e.detail).join('\n') || '(none)')}</pre>
         <div class="scope-line">Reviewed ${H.advice.evidenceReviewed?.surfaces || 0} surfaces · ${H.advice.skippedDuplicate || 0} already tested · ${H.advice.skippedUnsafe || 0} blocked by safety · originality remains unknown.</div>

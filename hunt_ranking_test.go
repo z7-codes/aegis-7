@@ -159,6 +159,41 @@ func TestHuntAdviceGraphSignaturesChangeRanking(t *testing.T) {
 	}
 }
 
+func TestHuntAdviceRankingFactorsSumToScore(t *testing.T) {
+	st, task := huntTestState(t, "lab.example.test", nil)
+	st.Traffic = append(st.Traffic, &TrafficEntry{
+		ID: "traffic-api", URL: "https://lab.example.test/api/v1/graphql",
+		Method: "GET", Status: 200, Host: "lab.example.test", TaskID: task.ID,
+		ResponseHeaders: map[string]string{"Content-Type": "application/json"},
+		ResponseBody:    `{"data":{"__schema":{}}}`, At: now(),
+	})
+
+	advice, err := huntAdvice(st, task.ID, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if advice.Recommendation == nil {
+		t.Fatal("expected a recommendation for captured GraphQL evidence")
+	}
+	factorNames := map[string]bool{}
+	total := 0
+	for _, factor := range advice.Recommendation.RankingFactors {
+		total += factor.Points
+		factorNames[factor.Name] = true
+		if strings.TrimSpace(factor.Reason) == "" {
+			t.Errorf("ranking factor %q has no explanation", factor.Name)
+		}
+	}
+	if total != advice.Recommendation.Score {
+		t.Fatalf("ranking factors sum to %d, score = %d", total, advice.Recommendation.Score)
+	}
+	for _, name := range []string{"Observed evidence", "Concrete URL", "API surface", "Playbook match"} {
+		if !factorNames[name] {
+			t.Errorf("ranking factor %q is missing: %+v", name, advice.Recommendation.RankingFactors)
+		}
+	}
+}
+
 func TestHuntExhaustionPenaltyDemotesSurface(t *testing.T) {
 	st, task := huntTestState(t, "lab.example.test", nil)
 	authURL := "https://lab.example.test/api/v1/auth/status"

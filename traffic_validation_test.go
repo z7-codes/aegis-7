@@ -89,6 +89,22 @@ func TestValidateCapturedTrafficDetectsDeterministicLeads(t *testing.T) {
 			t.Errorf("rule %s has unexpected status %q", verdict.Rule, verdict.Status)
 		}
 	}
+	notConfirmedByRule := map[string]string{
+		"cors-credentialed-origin-reflection": "sensitive data",
+		"open-redirect-location-echo":          "security impact",
+		"reflected-script-marker":              "script execution",
+		"database-error-disclosure":            "attacker-controlled input",
+		"directory-listing-title":              "contents are sensitive",
+	}
+	for _, verdict := range report.Verdicts {
+		want := notConfirmedByRule[verdict.Rule]
+		if want == "" {
+			continue
+		}
+		if len(verdict.NotConfirmed) == 0 || !strings.Contains(strings.Join(verdict.NotConfirmed, " "), want) {
+			t.Errorf("rule %s does not state the relevant unconfirmed impact: %v", verdict.Rule, verdict.NotConfirmed)
+		}
+	}
 }
 
 func TestValidateCapturedTrafficIgnoresBenignEvidence(t *testing.T) {
