@@ -1,4 +1,4 @@
-# Aegis-7 acceptability sample
+# Aegis acceptability sample
 
 Accepted / verified: 0/1 (score 0.000)
 

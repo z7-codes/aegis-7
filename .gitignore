@@ -1,6 +1,8 @@
 data/
 aegis
 aegis.exe
+aegis-7
+aegis-7.exe
 *.log
 .DS_Store
 dist/

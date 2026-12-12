@@ -1,4 +1,4 @@
-# Aegis-7 benchmark score — easy
+# Aegis benchmark score — easy
 
 - Measured: 2026-11-28T12:09:19Z
 - Suite: easy

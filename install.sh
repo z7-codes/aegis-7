@@ -40,10 +40,11 @@ command -v go >/dev/null 2>&1 || { echo "Go 1.22+ is required (found no go binar
 
 cd "$(dirname "$0")"
 mkdir -p data
-go build -trimpath -ldflags "-s -w -X main.version=${AEGIS_VERSION}" -o aegis
+go build -trimpath -ldflags "-s -w -X main.version=${AEGIS_VERSION}" -o aegis-7
+cp aegis-7 aegis
 
 if [ "$MODE" = "here" ]; then
-  echo "Built ./aegis (Aegis v${AEGIS_VERSION})"
+  echo "Built ./aegis (preferred) and ./aegis-7 (compatibility alias), Aegis v${AEGIS_VERSION}"
   echo "Run: ./aegis -addr 127.0.0.1:8787"
   exit 0
 fi
@@ -63,8 +64,10 @@ if [ -d "$LEGACY_STATE_DIR" ]; then
 fi
 
 mkdir -p "$INSTALL_DIR"
-install -m 0755 aegis "$INSTALL_DIR/aegis"
+install -m 0755 aegis-7 "$INSTALL_DIR/aegis-7"
+install -m 0755 aegis-7 "$INSTALL_DIR/aegis"
 echo "Installed: $INSTALL_DIR/aegis"
+echo "Compatibility alias: $INSTALL_DIR/aegis-7"
 echo
 echo "Start it:"
 echo "  $INSTALL_DIR/aegis -addr 127.0.0.1:8787 -data \"$STATE_DIR/state.json\""

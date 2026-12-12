@@ -43,13 +43,16 @@ AI dependency.
 ## Quick start
 
 ```bash
-git clone https://github.com/z7-codes/aegis-7.git
-cd aegis-7
+git clone https://github.com/z7-codes/aegis-7.git aegis
+cd aegis
 chmod +x install.sh
 ./install.sh                       # builds to ~/.local/bin/aegis
 ~/.local/bin/aegis doctor          # local health check (tools/state/vault)
 ~/.local/bin/aegis -addr 127.0.0.1:8787
 ```
+
+The installer also installs `~/.local/bin/aegis-7` for backward compatibility.
+Use `aegis` for new scripts and workflows.
 
 Open `http://127.0.0.1:8787`.
 

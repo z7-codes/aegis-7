@@ -36,13 +36,13 @@ func packTestParams(tool *ToolDef) map[string]string {
 			case "url":
 				params[key] = "https://www.esa.int/"
 			case "path":
-				params[key] = "/home/z7/aegis-7/README.md"
+				params[key] = "/home/operator/aegis/README.md"
 			case "outdir":
-				params[key] = "/home/z7/aegis-7/data/pack-verify"
+				params[key] = "/home/operator/aegis/data/pack-verify"
 			case "device":
 				params[key] = "emulator-5554"
 			case "username":
-				params[key] = "z7"
+				params[key] = "operator"
 			case "header", "header1", "header2", "header3":
 				params[key] = "X-Test: 1"
 			case "body", "data", "data1", "data2", "data3":
@@ -54,7 +54,7 @@ func packTestParams(tool *ToolDef) map[string]string {
 			case "wordlist":
 				params[key] = "/usr/share/wordlists/common.txt"
 			case "rawurl":
-				params[key] = "https://github.com/aegis-7/aegis/blob/main/README.md"
+				params[key] = "https://github.com/example/aegis/blob/main/README.md"
 			default:
 				params[key] = "test"
 			}
@@ -151,7 +151,7 @@ func TestBundledPackToolsAreScopeAndForbiddenBound(t *testing.T) {
 					scope = []string{"local"}
 				}
 				task := &Task{Kind: kind, Scope: scope}
-				argv, err := buildArgs(tool, params, task, Engagement{Username: "z7"})
+				argv, err := buildArgs(tool, params, task, Engagement{Username: "operator"})
 				if err != nil {
 					t.Fatalf("valid parameters rejected: %v", err)
 				}
@@ -172,7 +172,7 @@ func TestBundledPackToolsAreScopeAndForbiddenBound(t *testing.T) {
 					hasHostParam = true
 				}
 				if hasHostParam {
-					badArgv, err := buildArgs(tool, bad, task, Engagement{Username: "z7"})
+					badArgv, err := buildArgs(tool, bad, task, Engagement{Username: "operator"})
 					if err != nil {
 						t.Fatalf("out-of-scope value could not be built: %v", err)
 					}

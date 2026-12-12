@@ -1,4 +1,4 @@
-# Aegis-7 benchmark score — hardened
+# Aegis benchmark score — hardened
 
 - Measured: 2026-11-28T12:06:32Z
 - Suite: hardened
