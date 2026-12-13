@@ -465,7 +465,7 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 				lastRejectedSig = cand.Signature
 				consecRejected = 1
 			}
-			if consecRejected >= cfg.Stop.DemoteAfterRejects {
+			if !cfg.HardStops && consecRejected >= cfg.Stop.DemoteAfterRejects {
 				rt.demotedSigs[cand.Signature] = true
 				rt.demotedSources[cand.Source] = true
 				consecRejected = 0
@@ -476,7 +476,7 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 			consecInconclusive++
 			consecRejected = 0
 			lastRejectedSig = ""
-			if consecInconclusive >= cfg.Stop.MaxConsecInconclusive {
+			if !cfg.HardStops && consecInconclusive >= cfg.Stop.MaxConsecInconclusive {
 				rt.demotedSources[cand.Source] = true
 				consecInconclusive = 0
 			}
