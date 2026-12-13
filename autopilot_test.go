@@ -28,7 +28,7 @@ func newAutopilotTestServer(t *testing.T) *Server {
 
 func waitAutopilotDone(t *testing.T, srv *Server) *AutopilotRun {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		rt := srv.autopilotRuntime()
 		if rt != nil {
@@ -302,5 +302,83 @@ func TestAutopilotRecordsStepLog(t *testing.T) {
 	}
 	if rec.Tool == "" || rec.Status == "" || rec.At == "" {
 		t.Fatalf("bad step record: %+v", rec)
+	}
+}
+
+func TestAutopilotSurvivesConsecutiveInconclusive(t *testing.T) {
+	srv := newAutopilotTestServer(t)
+	stop := defaultStopPolicy()
+	stop.MaxConsecInconclusive = 1000
+	_, err := srv.startAutopilot(AutopilotConfig{
+		Target:     "http://127.0.0.1:1",
+		Scope:      []string{"127.0.0.1"},
+		Budget:     40,
+		MaxMinutes: 1,
+		Stop:       stop,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := waitAutopilotDone(t, srv)
+	if run.StopReason != "budget" {
+		t.Fatalf("expected budget stop, got %q (%+v)", run.StopReason, run)
+	}
+	if run.Steps < 12 {
+		t.Fatalf("expected at least 12 steps, got %d", run.Steps)
+	}
+}
+
+func TestAutopilotDemotesRejectedSignature(t *testing.T) {
+	srv := newAutopilotTestServer(t)
+	target := "http://127.0.0.1:1"
+	taskID := "task_demote"
+	_ = srv.store.Update(func(st *State) error {
+		st.Tasks = append(st.Tasks, &Task{ID: taskID, Title: "Autopilot — demote", Target: target, Kind: "url", Scope: []string{"127.0.0.1"}, Status: "running"})
+		return nil
+	})
+	rt := &autopilotRuntime{
+		cfg:            AutopilotConfig{Target: target, Scope: []string{"127.0.0.1"}, Budget: 100, MaxMinutes: 5},
+		run:            AutopilotRun{ID: "auto_demote", TaskID: taskID, Status: "running"},
+		demotedSigs:    map[string]bool{},
+		demotedSources: map[string]bool{},
+	}
+	sig := huntSignature(taskID, "http-get-identified", map[string]string{"url": target, "oracle": "oracle-exposure", "payload": ""})
+	rt.demotedSigs[sig] = true
+	cands, err := srv.autopilotCandidates(rt, map[string]int{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cands {
+		if c.Signature == sig {
+			t.Fatalf("demoted signature still present: %+v", c)
+		}
+	}
+	if len(cands) == 0 {
+		t.Fatal("expected other candidates to remain")
+	}
+	if rt.run.Status != "running" {
+		t.Fatalf("expected run to stay running, got %q", rt.run.Status)
+	}
+}
+
+func TestAutopilotHardStopsFlagRestoresOldBehaviour(t *testing.T) {
+	srv := newAutopilotTestServer(t)
+	_, err := srv.startAutopilot(AutopilotConfig{
+		Target:     "http://127.0.0.1:1",
+		Scope:      []string{"127.0.0.1"},
+		Budget:     40,
+		MaxMinutes: 1,
+		Stop:       StopPolicy{MaxConsecInconclusive: 3, MaxConsecRejectedSig: 2, DemoteAfterRejects: 2},
+		HardStops:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := waitAutopilotDone(t, srv)
+	if run.StopReason != "consecutive-inconclusive" {
+		t.Fatalf("expected consecutive-inconclusive stop, got %q (%+v)", run.StopReason, run)
+	}
+	if run.Steps != 3 {
+		t.Fatalf("expected exactly 3 steps, got %d", run.Steps)
 	}
 }

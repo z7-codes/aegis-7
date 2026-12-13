@@ -28,7 +28,18 @@ type AutopilotConfig struct {
 	MaxMinutes       int      `json:"maxMinutes"`
 	AllowStateChange bool     `json:"allowStateChange,omitempty"`
 	DecidedBy        string   `json:"decidedBy,omitempty"`
+
+	Stop      StopPolicy `json:"stop,omitempty"`
+	HardStops bool       `json:"hardStops,omitempty"`
 }
+
+type StopPolicy struct {
+	MaxConsecInconclusive int `json:"maxConsecInconclusive"`
+	MaxConsecRejectedSig  int `json:"maxConsecRejectedSig"`
+	DemoteAfterRejects    int `json:"demoteAfterRejects"`
+}
+
+func defaultStopPolicy() StopPolicy { return StopPolicy{12, 6, 2} }
 
 type AutopilotRun struct {
 	ID               string `json:"id"`
@@ -55,6 +66,9 @@ type autopilotRuntime struct {
 	run  AutopilotRun
 	stop bool
 	done chan struct{}
+
+	demotedSigs    map[string]bool
+	demotedSources map[string]bool
 }
 
 func (s *Server) autopilotRuntime() *autopilotRuntime {
@@ -143,6 +157,9 @@ func (s *Server) startAutopilot(in AutopilotConfig) (*AutopilotRun, error) {
 	if in.Budget <= 0 {
 		return nil, errors.New("budget must be > 0")
 	}
+	if in.Stop.MaxConsecInconclusive <= 0 {
+		in.Stop = defaultStopPolicy()
+	}
 	if in.DecidedBy == "" {
 		in.DecidedBy = "operator"
 	}
@@ -179,7 +196,7 @@ func (s *Server) startAutopilot(in AutopilotConfig) (*AutopilotRun, error) {
 			return nil, errors.New("autopilot already running")
 		}
 	}
-	rt := &autopilotRuntime{cfg: in, done: make(chan struct{})}
+	rt := &autopilotRuntime{cfg: in, done: make(chan struct{}), demotedSigs: map[string]bool{}, demotedSources: map[string]bool{}}
 	rt.run = AutopilotRun{
 		ID:          newID("auto"),
 		Status:      "running",
@@ -351,11 +368,11 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 			s.finishAutopilot(rt, "budget")
 			return
 		}
-		if consecInconclusive >= 3 {
+		if cfg.HardStops && consecInconclusive >= cfg.Stop.MaxConsecInconclusive {
 			s.finishAutopilot(rt, "consecutive-inconclusive")
 			return
 		}
-		if consecRejected >= 2 {
+		if cfg.HardStops && consecRejected >= cfg.Stop.MaxConsecRejectedSig {
 			s.finishAutopilot(rt, "consecutive-rejected-signature")
 			return
 		}
@@ -407,8 +424,9 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 		}
 		cand.wire = &wireBudget{limit: int64(oracleCap)}
 
-		argv, result, oracleRes, evidence, _ := s.step(nil, cand)
+		argv, result, oracleRes, evidence, stepState := s.step(nil, cand)
 		_ = argv
+		_ = stepState
 		actualCost := RequestCost(cand.Tool, cand.Params)
 		if actualCost <= 0 {
 			actualCost = 1
@@ -446,11 +464,21 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 				lastRejectedSig = cand.Signature
 				consecRejected = 1
 			}
+			if consecRejected >= cfg.Stop.DemoteAfterRejects {
+				rt.demotedSigs[cand.Signature] = true
+				rt.demotedSources[cand.Source] = true
+				consecRejected = 0
+				lastRejectedSig = ""
+			}
 		default:
 			rt.run.Inconclusive++
 			consecInconclusive++
 			consecRejected = 0
 			lastRejectedSig = ""
+			if consecInconclusive >= cfg.Stop.MaxConsecInconclusive {
+				rt.demotedSources[cand.Source] = true
+				consecInconclusive = 0
+			}
 		}
 		rt.mu.Unlock()
 	}
@@ -488,6 +516,17 @@ func (s *Server) autopilotCandidates(rt *autopilotRuntime, attempts map[string]i
 	run := rt.run
 	rt.mu.Unlock()
 
+	demotedSigs := map[string]bool{}
+	demotedSources := map[string]bool{}
+	rt.mu.Lock()
+	for k := range rt.demotedSigs {
+		demotedSigs[k] = true
+	}
+	for k := range rt.demotedSources {
+		demotedSources[k] = true
+	}
+	rt.mu.Unlock()
+
 	var stSnap State
 	s.store.View(func(st *State) { stSnap = *st })
 	// huntAdvice reads from state; pass original state via View is awkward. Use store directly.
@@ -510,6 +549,9 @@ func (s *Server) autopilotCandidates(rt *autopilotRuntime, attempts map[string]i
 		if attempts[sig] >= 2 || seen[sig] {
 			continue
 		}
+		if demotedSigs[sig] || demotedSources["advice"] {
+			continue
+		}
 		seen[sig] = true
 		cands = append(cands, StepCandidate{ID: sig, TaskID: run.TaskID, Tool: c.Tool, Params: params, Rationale: c.Rationale, Signature: sig, Reason: "ranked:" + c.PatternName, Source: "advice", Surface: c.Surface, OracleID: c.OracleID, Mode: EngagementModeAutopilot, AllowStateChange: cfg.AllowStateChange})
 	}
@@ -518,6 +560,9 @@ func (s *Server) autopilotCandidates(rt *autopilotRuntime, attempts map[string]i
 	capCands := s.autopilotCapabilityCandidates(run.TaskID, cfg, attempts)
 	for _, c := range capCands {
 		if seen[c.Signature] || attempts[c.Signature] >= 2 {
+			continue
+		}
+		if demotedSigs[c.Signature] || demotedSources[c.Source] {
 			continue
 		}
 		seen[c.Signature] = true
@@ -529,6 +574,9 @@ func (s *Server) autopilotCandidates(rt *autopilotRuntime, attempts map[string]i
 		if seen[c.Signature] || attempts[c.Signature] >= 2 {
 			continue
 		}
+		if demotedSigs[c.Signature] || demotedSources[c.Source] {
+			continue
+		}
 		seen[c.Signature] = true
 		cands = append(cands, c)
 	}
@@ -536,6 +584,9 @@ func (s *Server) autopilotCandidates(rt *autopilotRuntime, attempts map[string]i
 	oracleCands := s.autopilotOracleCandidates(run.TaskID, cfg, attempts)
 	for _, c := range oracleCands {
 		if seen[c.Signature] || attempts[c.Signature] >= 2 {
+			continue
+		}
+		if demotedSigs[c.Signature] || demotedSources[c.Source] {
 			continue
 		}
 		seen[c.Signature] = true
@@ -1078,6 +1129,7 @@ func runAutopilotCLI(args []string) int {
 	budget := fs.Int("budget", 20, "max requests")
 	maxMinutes := fs.Int("max-minutes", 20, "wall clock cap in minutes")
 	allowStateChange := fs.Bool("allow-state-change", false, "allow state-changing tools (default false)")
+	hardStops := fs.Bool("hard-stops", false, "finish the run on repeated inconclusive/rejected instead of demoting")
 	dataPath := fs.String("data", "data/state.json", "state file path")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -1110,7 +1162,7 @@ func runAutopilotCLI(args []string) int {
 		return cliError("open vault: %v", err)
 	}
 	srv := newServer(store, http.NotFoundHandler(), vault)
-	run, err := srv.startAutopilot(AutopilotConfig{Target: *target, Scope: scope, Budget: *budget, MaxMinutes: *maxMinutes, AllowStateChange: *allowStateChange, DecidedBy: "cli"})
+	run, err := srv.startAutopilot(AutopilotConfig{Target: *target, Scope: scope, Budget: *budget, MaxMinutes: *maxMinutes, AllowStateChange: *allowStateChange, HardStops: *hardStops, DecidedBy: "cli"})
 	if err != nil {
 		return cliError("%v", err)
 	}
