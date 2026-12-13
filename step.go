@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -58,8 +59,14 @@ func RequestCost(tool string, params map[string]string) int {
 		return 25
 	case "ffuf", "autopilot-ffuf":
 		wl := ""
+		maxreq := 300
 		if params != nil {
 			wl = params["wordlist"]
+			if v := strings.TrimSpace(params["maxreq"]); v != "" {
+				if m, err := strconv.Atoi(v); err == nil && m > 0 {
+					maxreq = m
+				}
+			}
 		}
 		if wl == "" {
 			return 1
@@ -76,6 +83,9 @@ func RequestCost(tool string, params map[string]string) int {
 		}
 		if n <= 0 {
 			return 1
+		}
+		if n > maxreq {
+			return maxreq
 		}
 		return n
 	case "browser-dom":

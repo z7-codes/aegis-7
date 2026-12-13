@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -155,7 +156,7 @@ func (s *Server) startAutopilot(in AutopilotConfig) (*AutopilotRun, error) {
 		in.Budget = constraints.RequestBudget
 	}
 	if in.Budget <= 0 {
-		return nil, errors.New("budget must be > 0")
+		in.Budget = 500
 	}
 	if in.Stop.MaxConsecInconclusive <= 0 {
 		in.Stop = defaultStopPolicy()
@@ -336,7 +337,7 @@ func ensureAutopilotTools(st *State) {
 func autopilotToolDefinitions() []ToolDef {
 	return []ToolDef{
 		{Name: "autopilot-katana", Binary: "katana", Category: "discovery", Risk: "low", Description: "Autopilot discovery crawler (katana)", NeedsApproval: false, TimeoutSec: 90, ArgsTemplate: []string{"-u", "{url}", "-d", "2", "-silent", "-rl", "5"}, Pack: "autopilot", Enabled: true},
-		{Name: "autopilot-ffuf", Binary: "ffuf", Category: "fuzz", Risk: "medium", Description: "Autopilot parameter mining (ffuf)", NeedsApproval: false, TimeoutSec: 120, ArgsTemplate: []string{"-u", "{url}?FUZZ=1", "-w", "{wordlist}", "-mr", "FUZZ", "-rate", "10"}, Pack: "autopilot", Enabled: true},
+		{Name: "autopilot-ffuf", Binary: "ffuf", Category: "fuzz", Risk: "medium", Description: "Autopilot parameter mining (ffuf)", NeedsApproval: false, TimeoutSec: 120, ArgsTemplate: []string{"-u", "{url}?FUZZ=1", "-w", "{wordlist}", "-mr", "FUZZ", "-rate", "10", "-ac", "-maxtime", "60"}, Pack: "autopilot", Enabled: true},
 		{Name: "autopilot-nuclei", Binary: "nuclei", Category: "scan", Risk: "medium", Description: "Autopilot exposure/misconfig scan (nuclei)", NeedsApproval: false, TimeoutSec: 180, ArgsTemplate: []string{"-u", "{url}", "-tags", "exposure,misconfig", "-rate-limit", "5"}, Pack: "autopilot", Enabled: true},
 	}
 }
@@ -928,7 +929,14 @@ func (s *Server) autopilotCapabilityCandidates(taskID string, cfg AutopilotConfi
 	}
 	// ffuf param mining / dir brute
 	wordlist := autopilotWordlist()
-	ffufParams := map[string]string{"url": target, "wordlist": wordlist}
+	capReq := cfg.Budget / 4
+	if capReq < 50 {
+		capReq = 50
+	}
+	if capReq > 300 {
+		capReq = 300
+	}
+	ffufParams := map[string]string{"url": target, "wordlist": wordlist, "maxreq": strconv.Itoa(capReq)}
 	if cfg.Budget >= 4 && !constraints.NoCrawl && !constraints.NoDirBrute && toolFor("autopilot-ffuf") {
 		sig := huntSignature(taskID, "autopilot-ffuf", ffufParams)
 		out = append(out, StepCandidate{TaskID: taskID, Tool: "autopilot-ffuf", Params: ffufParams, Rationale: "Autopilot parameter mining", Signature: sig, Reason: "capability:param-mining", Source: "autopilot-ffuf", Surface: target, Mode: EngagementModeAutopilot, AllowStateChange: cfg.AllowStateChange})
@@ -1126,8 +1134,8 @@ func runAutopilotCLI(args []string) int {
 	fs.SetOutput(os.Stderr)
 	target := fs.String("target", "", "target URL or host")
 	scopeFile := fs.String("scope", "", "file with scope rules, one per line")
-	budget := fs.Int("budget", 20, "max requests")
-	maxMinutes := fs.Int("max-minutes", 20, "wall clock cap in minutes")
+	budget := fs.Int("budget", 500, "max requests")
+	maxMinutes := fs.Int("max-minutes", 45, "wall clock cap in minutes")
 	allowStateChange := fs.Bool("allow-state-change", false, "allow state-changing tools (default false)")
 	hardStops := fs.Bool("hard-stops", false, "finish the run on repeated inconclusive/rejected instead of demoting")
 	dataPath := fs.String("data", "data/state.json", "state file path")

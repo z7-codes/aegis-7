@@ -382,3 +382,66 @@ func TestAutopilotHardStopsFlagRestoresOldBehaviour(t *testing.T) {
 		t.Fatalf("expected exactly 3 steps, got %d", run.Steps)
 	}
 }
+
+func TestRequestCostFfufRespectsMaxReq(t *testing.T) {
+	dir := t.TempDir()
+	big := filepath.Join(dir, "big.txt")
+	var b strings.Builder
+	for i := 0; i < 1000; i++ {
+		b.WriteString("word\n")
+	}
+	if err := os.WriteFile(big, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := RequestCost("ffuf", map[string]string{"wordlist": big}); got != 300 {
+		t.Fatalf("default cap: got %d want 300", got)
+	}
+	if got := RequestCost("ffuf", map[string]string{"wordlist": big, "maxreq": "120"}); got != 120 {
+		t.Fatalf("explicit cap: got %d want 120", got)
+	}
+	small := filepath.Join(dir, "small.txt")
+	if err := os.WriteFile(small, []byte("a\nb\n\nc\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := RequestCost("ffuf", map[string]string{"wordlist": small, "maxreq": "300"}); got != 3 {
+		t.Fatalf("small wordlist: got %d want 3", got)
+	}
+}
+
+func TestAutopilotAcceptsFfufWithinBudget(t *testing.T) {
+	srv := newAutopilotTestServer(t)
+	target := "http://127.0.0.1:8080"
+	taskID := "task_ffuf"
+	_ = srv.store.Update(func(st *State) error {
+		st.Tasks = append(st.Tasks, &Task{ID: taskID, Title: "Autopilot — ffuf", Target: target, Kind: "url", Scope: []string{"127.0.0.1"}, Status: "running"})
+		st.Tools = append(st.Tools, &ToolDef{Name: "autopilot-ffuf", Binary: "ffuf", Enabled: true, Detected: true})
+		return nil
+	})
+	cfg := AutopilotConfig{Target: target, Scope: []string{"127.0.0.1"}, Budget: 500, MaxMinutes: 5}
+	rt := &autopilotRuntime{
+		cfg:            cfg,
+		run:            AutopilotRun{ID: "auto_ffuf", TaskID: taskID, Status: "running"},
+		demotedSigs:    map[string]bool{},
+		demotedSources: map[string]bool{},
+	}
+	cands, err := srv.autopilotCandidates(rt, map[string]int{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ffuf *StepCandidate
+	for i := range cands {
+		if cands[i].Tool == "autopilot-ffuf" {
+			ffuf = &cands[i]
+			break
+		}
+	}
+	if ffuf == nil {
+		t.Fatal("expected ffuf candidate with detected tool")
+	}
+	if ffuf.Params["maxreq"] != "125" {
+		t.Fatalf("maxreq = %q, want 125", ffuf.Params["maxreq"])
+	}
+	if ffuf.RequestCost > cfg.Budget {
+		t.Fatalf("ffuf cost %d exceeds budget %d", ffuf.RequestCost, cfg.Budget)
+	}
+}
