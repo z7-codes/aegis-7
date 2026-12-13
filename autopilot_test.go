@@ -445,3 +445,91 @@ func TestAutopilotAcceptsFfufWithinBudget(t *testing.T) {
 		t.Fatalf("ffuf cost %d exceeds budget %d", ffuf.RequestCost, cfg.Budget)
 	}
 }
+
+func TestAutopilotArgvSafetyMetadataAndLocalFile(t *testing.T) {
+	cases := []struct {
+		name    string
+		argv    []string
+		params  map[string]string
+		cand    StepCandidate
+		wantErr bool
+	}{
+		{"metadata allowed by default", []string{"curl", "http://169.254.169.254/latest/meta-data/"}, nil, StepCandidate{Mode: EngagementModeAutopilot}, false},
+		{"metadata blocked when opted out", []string{"curl", "http://169.254.169.254/latest/meta-data/"}, nil, StepCandidate{Mode: EngagementModeAutopilot, NoMetadata: true}, true},
+		{"local file allowed by default", []string{"curl", "http://127.0.0.1/?file=/etc/passwd"}, nil, StepCandidate{Mode: EngagementModeAutopilot}, false},
+		{"local file blocked when opted out", []string{"curl", "http://127.0.0.1/?file=/etc/passwd"}, nil, StepCandidate{Mode: EngagementModeAutopilot, NoLocalFileRead: true}, true},
+		{"params are scanned", []string{"curl", "http://127.0.0.1/"}, map[string]string{"payload": "root:x:0:0:/etc/passwd"}, StepCandidate{Mode: EngagementModeAutopilot, NoLocalFileRead: true}, true},
+		{"always blocked token still blocked", []string{"nmap", "--script", "dos"}, nil, StepCandidate{Mode: EngagementModeAutopilot}, true},
+		{"state change still blocked", []string{"curl", "-X", "POST", "http://127.0.0.1/"}, nil, StepCandidate{Mode: EngagementModeAutopilot}, true},
+		{"state change allowed with flag", []string{"curl", "-X", "POST", "http://127.0.0.1/"}, nil, StepCandidate{Mode: EngagementModeAutopilot, AllowStateChange: true}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := autopilotArgvSafety(tc.argv, tc.params, tc.cand)
+			if tc.wantErr && err == nil {
+				t.Fatalf("expected policy error")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected policy error: %v", err)
+			}
+			if tc.wantErr && !strings.HasPrefix(err.Error(), "policy:") {
+				t.Fatalf("policy error lacks prefix: %v", err)
+			}
+		})
+	}
+}
+
+func TestAutopilotCandidatesCarrySafetyFlags(t *testing.T) {
+	srv := newAutopilotTestServer(t)
+	target := "http://127.0.0.1:8080"
+	taskID := "task_flags"
+	_ = srv.store.Update(func(st *State) error {
+		st.Tasks = append(st.Tasks, &Task{ID: taskID, Title: "Autopilot — flags", Target: target, Kind: "url", Scope: []string{"127.0.0.1"}, Status: "running"})
+		return nil
+	})
+	cfg := AutopilotConfig{Target: target, Scope: []string{"127.0.0.1"}, Budget: 500, MaxMinutes: 5, NoMetadata: true, NoLocalFileRead: true}
+	rt := &autopilotRuntime{
+		cfg:            cfg,
+		run:            AutopilotRun{ID: "auto_flags", TaskID: taskID, Status: "running"},
+		demotedSigs:    map[string]bool{},
+		demotedSources: map[string]bool{},
+	}
+	cands, err := srv.autopilotCandidates(rt, map[string]int{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cands) == 0 {
+		t.Fatal("expected candidates")
+	}
+	for _, c := range cands {
+		if !c.NoMetadata || !c.NoLocalFileRead {
+			t.Fatalf("candidate missing safety flags: tool=%s meta=%v lfi=%v", c.Tool, c.NoMetadata, c.NoLocalFileRead)
+		}
+	}
+}
+
+func TestAutopilotPolicyRejectKeepsRunAlive(t *testing.T) {
+	srv := newAutopilotTestServer(t)
+	_ = srv.store.Update(func(st *State) error {
+		st.Engagement.Constraints.NoCrawl = true
+		return nil
+	})
+	_, err := srv.startAutopilot(AutopilotConfig{
+		Target:     "http://127.0.0.1:1/?x=--data-binary",
+		Scope:      []string{"127.0.0.1"},
+		Budget:     500,
+		MaxMinutes: 1,
+		Stop:       StopPolicy{MaxConsecInconclusive: 1000, MaxConsecRejectedSig: 1, DemoteAfterRejects: 5},
+		HardStops:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := waitAutopilotDone(t, srv)
+	if run.StopReason == "consecutive-rejected-signature" {
+		t.Fatalf("policy rejects must not trip the hard stop: %+v", run)
+	}
+	if run.Steps < 3 {
+		t.Fatalf("expected the run to continue past policy rejects, got %d steps (%+v)", run.Steps, run)
+	}
+}

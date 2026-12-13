@@ -32,6 +32,9 @@ type AutopilotConfig struct {
 
 	Stop      StopPolicy `json:"stop,omitempty"`
 	HardStops bool       `json:"hardStops,omitempty"`
+
+	NoMetadata      bool `json:"noMetadata,omitempty"`
+	NoLocalFileRead bool `json:"noLocalFileRead,omitempty"`
 }
 
 type StopPolicy struct {
@@ -427,7 +430,7 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 
 		argv, result, oracleRes, evidence, stepState := s.step(nil, cand)
 		_ = argv
-		_ = stepState
+		policyReject := stepState == stepStateBlocked && strings.HasPrefix(strings.TrimSpace(result.Result), "policy:")
 		actualCost := RequestCost(cand.Tool, cand.Params)
 		if actualCost <= 0 {
 			actualCost = 1
@@ -459,17 +462,22 @@ func (s *Server) autopilotLoop(rt *autopilotRuntime) {
 		case VerdictRejected:
 			rt.run.Rejected++
 			consecInconclusive = 0
-			if lastRejectedSig == cand.Signature {
-				consecRejected++
-			} else {
-				lastRejectedSig = cand.Signature
-				consecRejected = 1
-			}
-			if !cfg.HardStops && consecRejected >= cfg.Stop.DemoteAfterRejects {
-				rt.demotedSigs[cand.Signature] = true
-				rt.demotedSources[cand.Source] = true
+			if policyReject {
 				consecRejected = 0
 				lastRejectedSig = ""
+			} else {
+				if lastRejectedSig == cand.Signature {
+					consecRejected++
+				} else {
+					lastRejectedSig = cand.Signature
+					consecRejected = 1
+				}
+				if !cfg.HardStops && consecRejected >= cfg.Stop.DemoteAfterRejects {
+					rt.demotedSigs[cand.Signature] = true
+					rt.demotedSources[cand.Source] = true
+					consecRejected = 0
+					lastRejectedSig = ""
+				}
 			}
 		default:
 			rt.run.Inconclusive++
@@ -627,6 +635,8 @@ func (s *Server) autopilotCandidates(rt *autopilotRuntime, attempts map[string]i
 			continue
 		}
 		c.RequestCost = RequestCost(c.Tool, c.Params)
+		c.NoMetadata = cfg.NoMetadata
+		c.NoLocalFileRead = cfg.NoLocalFileRead
 		cands = append(cands, c)
 	}
 	_ = stSnap
@@ -1138,6 +1148,8 @@ func runAutopilotCLI(args []string) int {
 	maxMinutes := fs.Int("max-minutes", 45, "wall clock cap in minutes")
 	allowStateChange := fs.Bool("allow-state-change", false, "allow state-changing tools (default false)")
 	hardStops := fs.Bool("hard-stops", false, "finish the run on repeated inconclusive/rejected instead of demoting")
+	noMetadata := fs.Bool("no-metadata", false, "block cloud metadata endpoints in autopilot payloads")
+	noLFI := fs.Bool("no-lfi", false, "block local-file read tokens in autopilot payloads")
 	dataPath := fs.String("data", "data/state.json", "state file path")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -1170,7 +1182,7 @@ func runAutopilotCLI(args []string) int {
 		return cliError("open vault: %v", err)
 	}
 	srv := newServer(store, http.NotFoundHandler(), vault)
-	run, err := srv.startAutopilot(AutopilotConfig{Target: *target, Scope: scope, Budget: *budget, MaxMinutes: *maxMinutes, AllowStateChange: *allowStateChange, HardStops: *hardStops, DecidedBy: "cli"})
+	run, err := srv.startAutopilot(AutopilotConfig{Target: *target, Scope: scope, Budget: *budget, MaxMinutes: *maxMinutes, AllowStateChange: *allowStateChange, HardStops: *hardStops, NoMetadata: *noMetadata, NoLocalFileRead: *noLFI, DecidedBy: "cli"})
 	if err != nil {
 		return cliError("%v", err)
 	}

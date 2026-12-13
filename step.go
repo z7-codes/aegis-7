@@ -117,6 +117,8 @@ type StepCandidate struct {
 	Baseline         string            `json:"baseline,omitempty"`
 	Mode             string            `json:"mode"`
 	AllowStateChange bool              `json:"allowStateChange,omitempty"`
+	NoMetadata       bool              `json:"noMetadata,omitempty"`
+	NoLocalFileRead  bool              `json:"noLocalFileRead,omitempty"`
 	StandingToken    string            `json:"standingToken,omitempty"`
 	RequestCost      int               `json:"requestCost,omitempty"`
 	// Estimate is the reserved wire cost before the step runs: tool cost plus
@@ -607,15 +609,35 @@ func autopilotStepSafety(st *State, task *Task, cand StepCandidate, def *ToolDef
 	return nil
 }
 
+var blockedArgvTokens = []string{"--script dos", "--max-rate 100000"}
+
+var metadataArgvTokens = []string{"169.254.169.254", "metadata.google.internal", "metadata.azure.com", "100.100.100.200"}
+
+var localFileArgvTokens = []string{"/etc/shadow", "/etc/passwd", ".aws/credentials", "id_rsa"}
+
 func autopilotArgvSafety(argv []string, params map[string]string, cand StepCandidate) error {
 	joined := strings.ToLower(strings.Join(argv, " ") + " " + strings.Join(mapValues(params), " "))
-	for _, bad := range []string{"169.254.169.254", "metadata.google.internal", "metadata.azure.com", "100.100.100.200", "/etc/shadow", "/etc/passwd", ".aws/credentials", "id_rsa", "--script dos", "--max-rate 100000"} {
+	for _, bad := range blockedArgvTokens {
 		if strings.Contains(joined, bad) {
-			return fmt.Errorf("blocked by autopilot safety policy: %q", bad)
+			return fmt.Errorf("policy: blocked by autopilot safety policy: %q", bad)
+		}
+	}
+	if cand.NoMetadata {
+		for _, bad := range metadataArgvTokens {
+			if strings.Contains(joined, bad) {
+				return fmt.Errorf("policy: blocked by autopilot safety policy: %q", bad)
+			}
+		}
+	}
+	if cand.NoLocalFileRead {
+		for _, bad := range localFileArgvTokens {
+			if strings.Contains(joined, bad) {
+				return fmt.Errorf("policy: blocked by autopilot safety policy: %q", bad)
+			}
 		}
 	}
 	if isStateChangingTool(cand.Tool, argv) && !cand.AllowStateChange {
-		return errors.New("state-changing tool refused; --allow-state-change required")
+		return errors.New("policy: state-changing tool refused; --allow-state-change required")
 	}
 	return nil
 }
